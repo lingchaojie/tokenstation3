@@ -1,7 +1,8 @@
 <template>
   <AppLayout>
     <div class="linear-usage-page">
-    <TablePageLayout>
+    <!-- 图表和筛选区占满一屏时，明细和分页仍随整页滚动。 -->
+    <TablePageLayout class="!h-auto">
       <template #actions>
         <div class="w-full space-y-4">
           <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -305,8 +306,6 @@
         </div>
 
         <!-- 用量明细表 -->
-        <!-- flex 链让 DataTable 根 .table-wrapper(flex:1)拿到有界高度以启用内部滚动。
-             虚拟化器测高 race 导致的概率空白,已在 DataTable 内用「就绪门控 + initialRect 兜底」根治。 -->
         <div v-show="activeTab === 'usage'" class="flex min-h-0 flex-1 flex-col">
           <DataTable
             :columns="visibleColumns"
