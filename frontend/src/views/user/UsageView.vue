@@ -475,20 +475,13 @@
             </div>
           </template>
 
-          <template #cell-first_token="{ row }">
-            <span
-              v-if="row.first_token_ms != null"
-              class="text-sm text-gray-600 dark:text-gray-400"
-            >
-              {{ formatDuration(row.first_token_ms) }}
-            </span>
-            <span v-else class="text-sm text-gray-400 dark:text-gray-500">-</span>
-          </template>
-
-          <template #cell-duration="{ row }">
-            <span class="text-sm text-gray-600 dark:text-gray-400">{{
-              formatDuration(row.duration_ms)
-            }}</span>
+          <template #cell-latency="{ row }">
+            <div class="inline-grid grid-cols-[max-content_max-content] items-baseline gap-x-2 gap-y-0.5 text-xs">
+              <span class="text-gray-500 dark:text-gray-400">{{ t('usage.latencyFirstToken') }}</span>
+              <span class="font-medium tabular-nums">{{ formatDuration(row.first_token_ms) }}</span>
+              <span class="text-gray-500 dark:text-gray-400">{{ t('usage.latencyDuration') }}</span>
+              <span class="font-medium tabular-nums">{{ formatDuration(row.duration_ms) }}</span>
+            </div>
           </template>
 
           <template #cell-created_at="{ value }">

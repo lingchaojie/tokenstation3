@@ -72,6 +72,9 @@ const messages: Record<string, string> = {
   'usage.cost': 'Cost',
   'usage.firstToken': 'First Token',
   'usage.duration': 'Duration',
+  'usage.latency': 'Latency',
+  'usage.latencyFirstToken': 'First',
+  'usage.latencyDuration': 'Total',
   'usage.time': 'Time',
   'usage.userAgent': 'User Agent',
   'admin.usage.billingType': 'Billing Type',
@@ -228,6 +231,7 @@ describe('user UsageView tooltip', () => {
 
     ;(globalThis as any).ResizeObserver = class {
       observe() {}
+      unobserve() {}
       disconnect() {}
     }
   })
@@ -381,6 +385,41 @@ describe('user UsageView tooltip', () => {
     expect(columns).toContain('latency')
     expect(columns).toContain('billing_type')
     expect(columns.indexOf('billing_type')).toBeLessThan(columns.indexOf('billing_mode'))
+  })
+
+  it('shows per-request first-token and total latency in the user table', async () => {
+    const row = {
+      model: 'example-model',
+      input_tokens: 20,
+      output_tokens: 5,
+      cache_creation_tokens: 0,
+      cache_read_tokens: 0,
+      billing_type: 0,
+      actual_cost: 0.02,
+      created_at: '2026-12-04T00:00:00Z',
+    }
+    query.mockResolvedValue({
+      items: [
+        { ...row, id: 1, request_id: 'streamed', stream: true, first_token_ms: 412, duration_ms: 1564 },
+        { ...row, id: 2, request_id: 'non-streamed', stream: false, first_token_ms: null, duration_ms: 890 },
+      ],
+      total: 2,
+      page: 1,
+      page_size: 20,
+      pages: 1,
+    })
+    const wrapper = mount(UsageView, { global: { stubs: { ...viewStubs, DataTable: false } } })
+    await flushPromises()
+
+    const table = wrapper.get('table')
+    const latencyColumn = table.findAll('th').findIndex((header) => header.text() === 'Latency')
+    expect(latencyColumn).toBeGreaterThanOrEqual(0)
+    const latencyCells = table.findAll('tbody tr[data-row-id]').map((record) => record.findAll('td')[latencyColumn].text())
+    wrapper.unmount()
+
+    expect(latencyCells).toHaveLength(2)
+    expect(latencyCells[0]).toMatch(/First\s*412ms\s*Total\s*1\.56s/)
+    expect(latencyCells[1]).toMatch(/First\s*-\s*Total\s*890ms/)
   })
 
   it('loads privacy-safe charts and propagates and resets native compaction', async () => {
