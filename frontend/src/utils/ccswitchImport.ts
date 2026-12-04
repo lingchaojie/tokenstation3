@@ -1,27 +1,26 @@
 import type { GroupPlatform } from '@/types'
 import { DEFAULT_OPENAI_CLIENT_MODEL } from '@/constants/clientModels'
+import { gatewayRoot } from '@/utils/gatewayBaseUrl'
 
 export const GROK_CC_SWITCH_MODEL = 'grok-4.5'
 
-export type CcSwitchClientType = 'claude' | 'gemini'
+export type CcSwitchClientType = 'claude' | 'codex' | 'gemini'
+type CcSwitchImportPlatform = GroupPlatform | 'unified'
 
 export interface CcSwitchImportConfig {
   app: string
   endpoint: string
   model?: string
+  apiFormat?: 'anthropic' | 'openai_responses'
 }
 
 export interface CcSwitchImportDeeplinkInput {
   baseUrl: string
-  platform?: GroupPlatform | null
+  platform?: CcSwitchImportPlatform | null
   clientType: CcSwitchClientType
   providerName: string
   apiKey: string
   usageScript: string
-}
-
-function gatewayRoot(baseUrl: string): string {
-  return baseUrl.trim().replace(/\/v1\/?$/, '').replace(/\/+$/, '')
 }
 
 /**
@@ -46,13 +45,17 @@ export const CC_SWITCH_USAGE_SCRIPT = `({
   })`
 
 export function resolveCcSwitchImportConfig(
-  platform: GroupPlatform | undefined | null,
+  platform: CcSwitchImportPlatform | undefined | null,
   clientType: CcSwitchClientType,
   baseUrl: string
 ): CcSwitchImportConfig {
   const root = gatewayRoot(baseUrl)
 
   switch (platform || 'anthropic') {
+    case 'unified':
+      return clientType === 'codex'
+        ? { app: 'codex', endpoint: root, apiFormat: 'openai_responses', model: DEFAULT_OPENAI_CLIENT_MODEL }
+        : { app: 'claude', endpoint: root, apiFormat: 'anthropic' }
     case 'antigravity':
       return {
         app: clientType === 'gemini' ? 'gemini' : 'claude',
@@ -100,6 +103,9 @@ export function buildCcSwitchImportDeeplink(input: CcSwitchImportDeeplinkInput):
 
   if (config.model) {
     entries.splice(2, 0, ['model', config.model])
+  }
+  if (config.apiFormat) {
+    entries.push(['apiFormat', config.apiFormat])
   }
 
   return `ccswitch://v1/import?${new URLSearchParams(entries).toString()}`

@@ -29,6 +29,28 @@ describe('ccswitchImport utils', () => {
   }
 
   it.each([
+    { clientType: 'claude' as const, format: 'anthropic', model: null },
+    { clientType: 'codex' as const, format: 'openai_responses', model: 'gpt-6.1-sol' },
+  ])('constructs a $clientType provider import for a unified key', ({ clientType, format, model }) => {
+    const params = paramsFromDeeplink(
+      buildCcSwitchImportDeeplink({
+        ...baseInput,
+        baseUrl: 'https://api.example.com/gateway/v1///',
+        platform: 'unified',
+        clientType,
+      })
+    )
+
+    expect(params.get('app')).toBe(clientType)
+    expect(params.get('apiFormat')).toBe(format)
+    expect(params.get('endpoint')).toBe('https://api.example.com/gateway')
+    expect(params.get('model')).toBe(model)
+    expect(params.get('apiKey')).toBe(baseInput.apiKey)
+    expect(params.get('usageEnabled')).toBe('true')
+    expect(atob(params.get('usageScript') || '')).toBe(baseInput.usageScript)
+  })
+
+  it.each([
     ['https://api.example.com', 'https://api.example.com'],
     ['https://api.example.com/', 'https://api.example.com'],
     ['https://api.example.com/v1', 'https://api.example.com'],

@@ -2,9 +2,12 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -47,6 +50,52 @@ func (s *GatewayService) GetConfiguredModelCatalog(ctx context.Context, group *G
 		return nil, err
 	}
 	return filterConfiguredCatalogByCustomList(models, group), nil
+}
+
+// BuildUnifiedCodexModelsManifest lists models from the caller's resolved
+// groups and uses each model's Responses route to derive its capabilities.
+func (s *GatewayService) BuildUnifiedCodexModelsManifest(ctx context.Context, groups []*Group) ([]byte, error) {
+	bySlug := make(map[string]json.RawMessage)
+	for _, group := range groups {
+		ids, err := s.GetConfiguredModelCatalog(ctx, group)
+		if err != nil {
+			return nil, err
+		}
+		ids = slices.DeleteFunc(FilterCodexModelIDsForGroup(ids, group), func(id string) bool {
+			return !AutoKeyOpenAICompatibleModelGroupMatches(id, group.Platform)
+		})
+		if len(ids) == 0 {
+			continue
+		}
+
+		body, err := s.BuildCodexModelsManifestForGroup(ctx, group, "", ids)
+		if err != nil {
+			return nil, err
+		}
+		_, models, err := modelCatalogEntries(body, "models")
+		if err != nil {
+			return nil, err
+		}
+		for _, model := range models {
+			var entry struct {
+				Slug string `json:"slug"`
+			}
+			if err := json.Unmarshal(model, &entry); err != nil {
+				return nil, err
+			}
+			if _, exists := bySlug[entry.Slug]; !exists {
+				bySlug[entry.Slug] = model
+			}
+		}
+	}
+
+	models := make([]json.RawMessage, 0, len(bySlug))
+	for _, slug := range slices.Sorted(maps.Keys(bySlug)) {
+		models = append(models, bySlug[slug])
+	}
+	return json.Marshal(struct {
+		Models []json.RawMessage `json:"models"`
+	}{Models: models})
 }
 
 func (s *GatewayService) loadConfiguredModelCatalog(ctx context.Context, group *Group) ([]string, error) {

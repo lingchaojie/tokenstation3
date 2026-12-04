@@ -955,9 +955,9 @@
       @close="closeUseKeyModal"
     />
 
-    <!-- CCS Client Selection Dialog for Antigravity -->
+    <!-- CC Switch client selection for unified keys -->
     <BaseDialog
-      :show="showCcsClientSelect"
+      :show="pendingCcsRow !== null"
       :title="t('keys.ccsClientSelect.title')"
       width="narrow"
       @close="closeCcsClientSelect"
@@ -967,6 +967,7 @@
           {{ t('keys.ccsClientSelect.description') }}
         </p>
         <button
+          type="button"
           @click="handleCcsClientSelect('claude')"
           class="flex w-full flex-col items-center gap-2 rounded-xl border-2 border-gray-200 p-4 transition-all hover:border-primary-500 hover:bg-primary-50 dark:border-dark-600 dark:hover:border-primary-500 dark:hover:bg-primary-900/20"
         >
@@ -976,6 +977,19 @@
           }}</span>
           <span class="text-xs text-gray-500 dark:text-gray-400">{{
             t('keys.ccsClientSelect.claudeCodeDesc')
+          }}</span>
+        </button>
+        <button
+          type="button"
+          @click="handleCcsClientSelect('codex')"
+          class="flex w-full flex-col items-center gap-2 rounded-xl border-2 border-gray-200 p-4 transition-all hover:border-primary-500 hover:bg-primary-50 dark:border-dark-600 dark:hover:border-primary-500 dark:hover:bg-primary-900/20"
+        >
+          <Icon name="terminal" size="xl" class="text-gray-600 dark:text-gray-400" />
+          <span class="font-medium text-gray-900 dark:text-white">{{
+            t('keys.ccsClientSelect.codex')
+          }}</span>
+          <span class="text-xs text-gray-500 dark:text-gray-400">{{
+            t('keys.ccsClientSelect.codexDesc')
           }}</span>
         </button>
       </div>
@@ -1184,7 +1198,6 @@ const showDeleteDialog = ref(false)
 const showResetQuotaDialog = ref(false)
 const showResetRateLimitDialog = ref(false)
 const showUseKeyModal = ref(false)
-const showCcsClientSelect = ref(false)
 const showColumnDropdown = ref(false)
 const pendingCcsRow = ref<ApiKey | null>(null)
 const selectedKey = ref<ApiKey | null>(null)
@@ -1658,23 +1671,24 @@ const resetRateLimitUsage = async () => {
 }
 
 const importToCcswitch = (row: ApiKey) => {
+  if (row.key_type === 'unified') {
+    pendingCcsRow.value = row
+    return
+  }
   executeCcsImport(row, 'claude')
 }
 
 const executeCcsImport = (row: ApiKey, clientType: CcSwitchClientType) => {
-  const baseUrl = publicSettings.value?.api_base_url || window.location.origin
+  const baseUrl = publicSettings.value?.api_base_url?.trim() || window.location.origin
   if (row.key_type !== 'anthropic' && row.key_type !== 'openai' && row.key_type !== 'unified') {
     appStore.showError(t('keys.cannotImportUnconfiguredKey'))
     return
   }
-  // Unified keys work with both providers; CC-Switch imports as Claude Code (Anthropic).
-  const platform = row.key_type === 'unified' ? 'anthropic' : row.key_type
-
   const usageScript = CC_SWITCH_USAGE_SCRIPT
   const providerName = (publicSettings.value?.site_name || 'sub2api').trim() || 'sub2api'
   const deeplink = buildCcSwitchImportDeeplink({
     baseUrl,
-    platform,
+    platform: row.key_type,
     clientType,
     providerName,
     apiKey: row.key,
@@ -1700,12 +1714,10 @@ const handleCcsClientSelect = (clientType: CcSwitchClientType) => {
   if (pendingCcsRow.value) {
     executeCcsImport(pendingCcsRow.value, clientType)
   }
-  showCcsClientSelect.value = false
-  pendingCcsRow.value = null
+  closeCcsClientSelect()
 }
 
 const closeCcsClientSelect = () => {
-  showCcsClientSelect.value = false
   pendingCcsRow.value = null
 }
 

@@ -44,6 +44,7 @@ import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import GuideCommandBlock from './GuideCommandBlock.vue'
 import type { GuideVariant } from './curriculum'
+import { openAIV1BaseUrl } from '@/utils/gatewayBaseUrl'
 
 const props = defineProps<{
   variant: GuideVariant
@@ -64,18 +65,15 @@ const configPaths = computed(() => {
   if (props.variant.client === 'cc_switch') {
     return ['CC Switch → Providers']
   }
-  return [
-    `${root}${separator}.codex${separator}config.toml`,
-    `${root}${separator}.codex${separator}auth.json`
-  ]
+  return [`${root}${separator}.codex${separator}config.toml`]
 })
 
 const checks = computed(() => [
   { id: 'version', text: t('gettingStarted.troubleshooting.version'), value: props.variant.verifyCommand },
   { id: 'file-path', text: t('gettingStarted.troubleshooting.filePath'), value: configPaths.value.join('\n') },
-  { id: 'base-url', text: t('gettingStarted.troubleshooting.baseUrl'), value: props.baseUrl },
+  { id: 'base-url', text: t('gettingStarted.troubleshooting.baseUrl'), value: props.variant.client === 'opencode' ? openAIV1BaseUrl(props.baseUrl) : props.baseUrl },
   { id: 'restart', text: t('gettingStarted.troubleshooting.restart') },
-  { id: 'authentication', text: t('gettingStarted.troubleshooting.authentication') },
+  { id: 'authentication', text: t('gettingStarted.troubleshooting.authentication'), value: props.variant.client === 'codex' ? 'LINX2_API_KEY' : undefined },
   { id: 'connection', text: t('gettingStarted.troubleshooting.connection') },
   { id: 'shell', text: t('gettingStarted.troubleshooting.shell') },
   { id: 'permissions', text: t('gettingStarted.troubleshooting.permissions') }

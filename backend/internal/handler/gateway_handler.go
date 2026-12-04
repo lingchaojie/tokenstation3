@@ -1375,6 +1375,10 @@ func (h *GatewayHandler) CodexModels(c *gin.Context) {
 		h.errorResponse(c, http.StatusInternalServerError, "api_error", "Failed to build Codex models manifest")
 		return
 	}
+	writeCodexModelsManifest(c, body)
+}
+
+func writeCodexModelsManifest(c *gin.Context, body []byte) {
 	etag := service.CodexModelsManifestETag(body)
 	c.Header("ETag", etag)
 	if service.CodexModelsManifestETagMatches(c.GetHeader("If-None-Match"), etag) {

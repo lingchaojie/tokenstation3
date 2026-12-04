@@ -4,10 +4,94 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+type platformFilteredCodexCatalogRepo struct {
+	codexModelsVisibilityAccountRepo
+}
+
+func (r platformFilteredCodexCatalogRepo) ListModelAvailabilityCandidates(_ context.Context, groupID *int64, platforms []string, _ bool) ([]Account, error) {
+	if groupID == nil {
+		return nil, nil
+	}
+	var candidates []Account
+	for _, account := range r.byGroup[*groupID] {
+		if account.IsActive() && account.Schedulable && slices.Contains(platforms, account.Platform) {
+			candidates = append(candidates, account)
+		}
+	}
+	return candidates, nil
+}
+
+func TestBuildUnifiedCodexModelsManifestUsesEligibleMixedKiroTargets(t *testing.T) {
+	t.Parallel()
+	const groupID int64 = 95
+	const publicModel = "claude-opus-5-5"
+	group := &Group{ID: groupID, Platform: PlatformAnthropic}
+	reasoning := true
+	for _, tc := range []struct {
+		name        string
+		accountType string
+		baseURL     string
+		target      string
+		metadata    *UpstreamModelMetadata
+		wantEfforts []string
+		wantContext int
+	}{
+		{
+			name: "direct uses mapped model defaults", accountType: AccountTypeOAuth, target: "claude-opus-4-5-20251101",
+			wantEfforts: []string{"low", "medium", "high"}, wantContext: configuredCodexFallbackContext,
+		},
+		{
+			name: "relay uses exact target metadata", accountType: AccountTypeAPIKey, baseURL: "https://kiro-relay.example", target: "claude-sonnet-4-6",
+			metadata: &UpstreamModelMetadata{
+				ID: "claude-sonnet-4-6", Reasoning: &reasoning, DefaultReasoningLevel: "high",
+				SupportedReasoningLevels: []string{"high"}, InputModalities: []string{"text"}, ContextWindow: 72_000,
+			},
+			wantEfforts: []string{"high"}, wantContext: 72_000,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eligible := Account{
+				ID: 1, Platform: PlatformKiro, Type: tc.accountType, Status: StatusActive, Schedulable: true,
+				Extra: map[string]any{"mixed_scheduling": true},
+				Credentials: map[string]any{
+					"base_url": tc.baseURL,
+					"model_mapping": map[string]any{
+						publicModel: tc.target, publicModel + "-thinking": tc.target, "private-kiro-alias": tc.target,
+					},
+				},
+			}
+			if tc.metadata != nil {
+				eligible.SetUpstreamModelMetadataSnapshot(UpstreamModelMetadataSnapshot{
+					Models: map[string]UpstreamModelMetadata{tc.target: *tc.metadata},
+				})
+			}
+			// This account is active and matches the repository platform filter,
+			// but cannot serve a mixed Anthropic group's requests.
+			nonMixed := Account{
+				ID: 2, Platform: PlatformKiro, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
+				Credentials: map[string]any{"model_mapping": map[string]any{publicModel: "claude-haiku-5-5"}},
+			}
+			svc := &GatewayService{accountRepo: platformFilteredCodexCatalogRepo{codexModelsVisibilityAccountRepo{
+				byGroup: map[int64][]Account{groupID: {eligible, nonMixed}},
+			}}}
+
+			body, err := svc.BuildUnifiedCodexModelsManifest(context.Background(), []*Group{group})
+			require.NoError(t, err)
+			models := decodeCodexManifestModels(t, body)
+			require.Len(t, models, 1)
+			require.Equal(t, publicModel, models[0]["slug"])
+			require.Equal(t, tc.wantEfforts, effortsFromManifestModel(t, models[0]))
+			require.EqualValues(t, tc.wantContext, models[0]["context_window"])
+			require.Equal(t, publicModel, models[0]["display_name"])
+		})
+	}
+}
 
 func TestCodexCatalogGeminiCapabilitiesExcludeNonMixedAntigravityAccounts(t *testing.T) {
 	const groupID int64 = 94

@@ -301,6 +301,31 @@ describe('user KeysView column settings', () => {
   })
 
   it.each([
+    { label: 'claudeCode', app: 'claude' },
+    { label: 'codex', app: 'codex' },
+  ])('imports a unified key into $app after choosing the client', async ({ label, app }) => {
+    const key: ApiKey = { ...createApiKey(), key_type: 'unified', group_binding_mode: 'auto' }
+    listKeys.mockResolvedValueOnce({ items: [key], total: 1, page: 1, page_size: 20, pages: 1 })
+    getPublicSettings.mockResolvedValueOnce({ api_base_url: 'https://api.example.test/gateway/v1/' })
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    try {
+      const wrapper = await mountView()
+      await getButtonByText(wrapper, 'keys.importToCcSwitch').trigger('click')
+      expect(open).not.toHaveBeenCalled()
+      expect(wrapper.get('[role="dialog"]').text()).toContain('keys.ccsClientSelect.description')
+
+      await getButtonByText(wrapper, `keys.ccsClientSelect.${label}`).trigger('click')
+      const query = new URL(String(open.mock.calls[0]?.[0])).searchParams
+      expect(query.get('app')).toBe(app)
+      expect(query.get('endpoint')).toBe('https://api.example.test/gateway')
+      expect(query.get('apiKey')).toBe(key.key)
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    } finally {
+      open.mockRestore()
+    }
+  })
+
+  it.each([
     { binding: 'static', keyType: 'unknown', expected: 'typesafe' },
     { binding: 'auto', keyType: 'unified', expected: 'unified' },
     { binding: 'default_follow', keyType: 'anthropic', expected: 'anthropic' },

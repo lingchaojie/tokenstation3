@@ -29,7 +29,16 @@ func (h *GatewayHandler) writeUnifiedModelCatalog(c *gin.Context, apiKey *servic
 		return
 	}
 
-	codex := c.Query("client_version") != ""
+	if c.Query("client_version") != "" {
+		body, err := h.gatewayService.BuildUnifiedCodexModelsManifest(c.Request.Context(), groups)
+		if err != nil {
+			h.errorResponse(c, http.StatusInternalServerError, "internal_error", "failed to load model catalog")
+			return
+		}
+		writeCodexModelsManifest(c, body)
+		return
+	}
+
 	set := make(map[string]struct{})
 	for _, group := range groups {
 		models, err := h.gatewayService.GetConfiguredModelCatalog(c.Request.Context(), group)
@@ -37,13 +46,10 @@ func (h *GatewayHandler) writeUnifiedModelCatalog(c *gin.Context, apiKey *servic
 			h.errorResponse(c, http.StatusInternalServerError, "internal_error", "failed to load model catalog")
 			return
 		}
-		if codex {
-			models = service.FilterCodexModelIDsForGroup(models, group)
-		}
 		for _, id := range models {
 			// Plain discovery also serves Messages clients, which can request
 			// non-Claude aliases on their Anthropic group.
-			if (codex || group.Platform == service.PlatformOpenAI) &&
+			if group.Platform == service.PlatformOpenAI &&
 				!service.AutoKeyOpenAICompatibleModelGroupMatches(id, group.Platform) {
 				continue
 			}
@@ -56,15 +62,6 @@ func (h *GatewayHandler) writeUnifiedModelCatalog(c *gin.Context, apiKey *servic
 		models = append(models, id)
 	}
 	sort.Strings(models)
-
-	if codex {
-		manifest := make([]gin.H, 0, len(models))
-		for _, id := range models {
-			manifest = append(manifest, gin.H{"slug": id})
-		}
-		c.JSON(http.StatusOK, gin.H{"models": manifest})
-		return
-	}
 
 	writeOpenAIModelsList(c, models)
 }

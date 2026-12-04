@@ -124,12 +124,16 @@ export default {
       normalOutput: '正常输出通常是几行文字，最后会再次出现可以继续输入的新提示符。'
     },
     installation: {
-      explanation: '安装程序会下载官方客户端，并让你可以在终端中使用它的命令。',
+      explanation: '在终端中运行安装命令。',
+      npmRequired: '先安装带 npm 的 Node.js，再在 PowerShell 中运行此命令。',
       expectedResult: '安装过程没有报错，并且版本检查命令会显示版本号。',
       restartShell:
         '如果安装后提示找不到命令，请关闭当前终端，重新打开一个终端，再次运行版本检查。你的文件不会受到影响。',
       downloadDesktop: '下载桌面 App',
-      cliFallback: '更习惯命令行？也可以使用下面的 CLI 命令：',
+      cliFallback: '如果已安装 Node.js，也可以用 npm 安装 CLI。',
+      desktopCLI: '本指南中的配置和启动命令适用于 CLI。',
+      desktopGateway: '在 Claude Desktop 中配置第三方推理',
+      migrateOpenCode: 'OpenCode 1 和 2 使用同一个命令。升级前请查看迁移说明。',
       officialSource: '打开官方安装说明'
     },
     apiKey: {
@@ -149,21 +153,21 @@ export default {
     },
     configuration: {
       mergeWarning: '如果配置文件已经存在，请把这些设置合并进去，不要覆盖其他无关设置。',
-      restartInstruction: '保存所有必需文件后，请完全关闭客户端和终端，再重新打开。',
+      restartInstruction: '保存配置文件后，完全退出并重启客户端。如果在终端设置了环境变量，请从同一终端启动客户端。',
       reselectAfterRefresh: '为了保护安全，所选密钥不会被保存。刷新页面后请重新选择。'
     },
     firstRun: {
       promptLabel: '安全的第一次指令',
       prompt: '请用三个简短要点说明这个项目的用途，不要修改任何文件。',
-      restartInstruction: '关闭正在运行的客户端会话，打开一个新终端，再次启动客户端。',
+      restartInstruction: '在客户端中开始新会话。如果设置了环境变量，请在原终端启动客户端。',
       expectedResult: '成功时会得到相关说明，或被询问更多背景。具体文字可能不同。',
       confirmSuccess: '我收到了有用的回复'
     },
     troubleshooting: {
       version: '确认版本检查命令会显示版本号。',
       filePath: '确认每个配置文件都保存在页面显示的位置。',
-      baseUrl: '确认配置中的服务地址与页面显示的地址完全一致。',
-      restart: '关闭所有客户端和终端窗口，打开一个新终端后再试。',
+      baseUrl: '对照生成的配置检查服务地址，包括 /v1 等路径。',
+      restart: '重启客户端。如果换了终端，请先重新设置环境变量，再启动客户端。',
       authentication: '如果身份验证失败，请确认所选 API 密钥已启用且与客户端兼容。',
       connection: '如果连接失败，请检查网络后重新运行命令。',
       shell: 'macOS 或 Linux 请使用终端，Windows 请使用 PowerShell，除非官方说明另有要求。',

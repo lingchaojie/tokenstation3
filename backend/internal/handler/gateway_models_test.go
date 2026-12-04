@@ -42,6 +42,7 @@ type gatewayModelsResponseForTest struct {
 type codexModelsResponseForTest struct {
 	Models []struct {
 		Slug                     string                       `json:"slug"`
+		DisplayName              string                       `json:"display_name"`
 		SupportedReasoningLevels []codexReasoningLevelForTest `json:"supported_reasoning_levels"`
 		InputModalities          []string                     `json:"input_modalities"`
 		ModelMessages            map[string]json.RawMessage   `json:"model_messages"`
@@ -195,6 +196,16 @@ func TestGatewayModels_UnifiedKeyReturnsConfiguredEmptyListWithoutFallback(t *te
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	require.Equal(t, "list", got.Object)
 	require.Empty(t, got.Data)
+
+	rec = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodGet, "/models?client_version=0.174.0", nil)
+	setUnifiedAPIKeyForGatewayModelsTest(c)
+
+	h.Models(c)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.JSONEq(t, `{"models":[]}`, rec.Body.String())
 }
 
 func TestGatewayModels_UnifiedCatalogFiltersByAccountAndCodexRoute(t *testing.T) {
@@ -247,7 +258,20 @@ func TestGatewayModels_UnifiedCatalogFiltersByAccountAndCodexRoute(t *testing.T)
 		h.Models(c)
 
 		require.Equal(t, http.StatusOK, rec.Code)
-		require.JSONEq(t, `{"models":[{"slug":"claude-opus-4-8"},{"slug":"gpt-6.1-sol"}]}`, rec.Body.String())
+		var manifest codexModelsResponseForTest
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &manifest))
+		require.Len(t, manifest.Models, 2)
+		require.Equal(t, "claude-opus-4-8", manifest.Models[0].Slug)
+		require.Equal(t, "gpt-6.1-sol", manifest.Models[1].Slug)
+		for _, model := range manifest.Models {
+			require.NotEmpty(t, model.DisplayName)
+			require.NotEmpty(t, model.SupportedReasoningLevels)
+			require.NotEmpty(t, model.InputModalities)
+			require.NotEmpty(t, model.ModelMessages)
+			require.NotEmpty(t, model.TruncationPolicy)
+			require.NotNil(t, model.AvailabilityNUX)
+			require.NotNil(t, model.Upgrade)
+		}
 	}
 }
 

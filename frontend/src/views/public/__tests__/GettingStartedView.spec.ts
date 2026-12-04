@@ -284,7 +284,7 @@ describe('GettingStartedView', () => {
     )
   })
 
-  it('shows the official Windows desktop download before the Codex CLI fallback', async () => {
+  it('shows the native Windows Codex CLI installer, npm alternative, and separate desktop download', async () => {
     setAnonymousProgress(
       progress({
         client: 'codex',
@@ -301,11 +301,53 @@ describe('GettingStartedView', () => {
       'https://get.microsoft.com/installer/download/9PLM9XGG6VKS?cid=website_cta_psi'
     )
     expect(download.text()).toContain('Download the desktop app')
-    expect(wrapper.get('[data-testid="guide-cli-fallback"]').text()).toContain(
-      'Prefer the command line? Use this CLI fallback:'
+    const commands = wrapper.findAll('[data-testid="guide-command-block"]')
+    expect(commands.map((command) => command.text())).toEqual([
+      expect.stringContaining('powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"'),
+      expect.stringContaining('npm install -g @openai/codex')
+    ])
+    expect(wrapper.get('[data-testid="guide-cli-fallback"]').text()).toContain('Node.js')
+    expect(wrapper.get('[data-testid="guide-desktop-cli-note"]').text()).toContain('CLI')
+  })
+
+  it('links Claude Desktop to its own gateway setup', async () => {
+    setAnonymousProgress(
+      progress({
+        client: 'claude_code',
+        os: 'windows',
+        currentStep: 'install',
+        completedSteps: ['understand', 'choose', 'terminal']
+      })
     )
+    const { wrapper } = mountView()
+    await settle()
+
     expect(wrapper.get('[data-testid="guide-command-block"]').text()).toContain(
-      'npm install -g @openai/codex'
+      'irm https://claude.ai/install.ps1 | iex'
+    )
+    expect(wrapper.get('[data-testid="guide-desktop-gateway"]').attributes('href')).toBe(
+      'https://code.claude.com/docs/en/llm-gateway-connect#desktop-app'
+    )
+  })
+
+  it('installs OpenCode 2 and links to the upgrade instructions for OpenCode 1 users', async () => {
+    setAnonymousProgress(
+      progress({
+        client: 'opencode',
+        os: 'windows',
+        currentStep: 'install',
+        completedSteps: ['understand', 'choose', 'terminal']
+      })
+    )
+    const { wrapper } = mountView()
+    await settle()
+
+    expect(wrapper.get('[data-testid="guide-command-block"]').text()).toContain(
+      'npm install -g @opencode/cli'
+    )
+    expect(wrapper.text()).toContain('Install Node.js with npm')
+    expect(wrapper.get('[data-testid="guide-migration"]').attributes('href')).toBe(
+      'https://opencode.ai/docs/migrate-v1/'
     )
   })
 
@@ -1003,7 +1045,8 @@ describe('GettingStartedView', () => {
     expect(codexFiles.find((file) => file.text().includes('config.toml'))?.text()).not.toContain(
       secret
     )
-    expect(codexFiles.find((file) => file.text().includes('auth.json'))?.text()).toContain(secret)
+    expect(codexFiles.find((file) => !file.text().includes('config.toml'))?.text()).toContain(secret)
+    expect(codexFiles.map((file) => file.text()).join(' ')).toContain('LINX2_API_KEY')
 
     first.wrapper.unmount()
 

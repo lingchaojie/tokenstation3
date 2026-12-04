@@ -94,10 +94,14 @@ const REQUIRED_LOCALE_PATHS = [
   'gettingStarted.terminal.pasteAndRun',
   'gettingStarted.terminal.normalOutput',
   'gettingStarted.installation.explanation',
+  'gettingStarted.installation.npmRequired',
   'gettingStarted.installation.expectedResult',
   'gettingStarted.installation.restartShell',
   'gettingStarted.installation.downloadDesktop',
   'gettingStarted.installation.cliFallback',
+  'gettingStarted.installation.desktopCLI',
+  'gettingStarted.installation.desktopGateway',
+  'gettingStarted.installation.migrateOpenCode',
   'gettingStarted.installation.officialSource',
   'gettingStarted.apiKey.anonymousTitle',
   'gettingStarted.apiKey.anonymousDescription',
@@ -225,7 +229,7 @@ describe('beginner guide curriculum contract', () => {
         desktopDownloadUrl: null
       },
       'codex:windows': {
-        command: 'npm install -g @openai/codex',
+        command: 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"',
         desktopDownloadUrl:
           'https://get.microsoft.com/installer/download/9PLM9XGG6VKS?cid=website_cta_psi'
       },
@@ -234,16 +238,16 @@ describe('beginner guide curriculum contract', () => {
         desktopDownloadUrl: null
       },
       'opencode:macos': {
-        command: 'curl -fsSL https://opencode.ai/install | bash',
-        desktopDownloadUrl: 'https://opencode.ai/download'
+        command: 'curl -fsSL https://opencode.ai/v2/install | bash',
+        desktopDownloadUrl: 'https://opencode.ai/product'
       },
       'opencode:windows': {
-        command: 'npm install -g opencode-ai',
-        desktopDownloadUrl: 'https://opencode.ai/download'
+        command: 'npm install -g @opencode/cli',
+        desktopDownloadUrl: 'https://opencode.ai/product'
       },
       'opencode:linux': {
-        command: 'curl -fsSL https://opencode.ai/install | bash',
-        desktopDownloadUrl: 'https://opencode.ai/download'
+        command: 'curl -fsSL https://opencode.ai/v2/install | bash',
+        desktopDownloadUrl: 'https://opencode.ai/product'
       },
       'cc_switch:macos': {
         command: 'brew install --cask cc-switch',
@@ -262,7 +266,7 @@ describe('beginner guide curriculum contract', () => {
 
   it('records exact verification, launch, diagnostics, shell, and official-source metadata', () => {
     for (const variant of GUIDE_VARIANTS) {
-      expect(variant.verifiedAt).toBe('2026-07-15')
+      expect(variant.verifiedAt).toBe('2026-12-04')
       expect(variant.officialSourceUrl).toMatch(/^https:\/\//)
       expect(variant.shell).toBe(variant.os === 'windows' ? 'powershell' : 'terminal')
 
@@ -283,7 +287,7 @@ describe('beginner guide curriculum contract', () => {
       } else if (variant.client === 'opencode') {
         expect(variant.verifyCommand).toBe('opencode --version')
         expect(variant.launchCommand).toBe('opencode')
-        expect(variant.diagnosticCommands).toEqual(['opencode auth list'])
+        expect(variant.diagnosticCommands).toEqual(['opencode auth list', 'opencode models'])
         expect(variant.officialSourceUrl).toBe('https://opencode.ai/docs')
       } else {
         expect(variant.verifyCommand).toBeUndefined()
@@ -340,6 +344,7 @@ describe('beginner guide locales', () => {
       ...new Set(
         GUIDE_VARIANTS.flatMap((variant) => [
           ...(variant.installCommand ? [variant.installCommand] : []),
+          ...(variant.cliFallbackCommand ? [variant.cliFallbackCommand] : []),
           ...(variant.verifyCommand ? [variant.verifyCommand] : []),
           ...(variant.launchCommand ? [variant.launchCommand] : []),
           ...variant.diagnosticCommands
@@ -347,7 +352,11 @@ describe('beginner guide locales', () => {
       )
     ]
     const officialSourceUrls = [
-      ...new Set(GUIDE_VARIANTS.map(({ officialSourceUrl }) => officialSourceUrl))
+      ...new Set(GUIDE_VARIANTS.flatMap((variant) => [
+        variant.officialSourceUrl,
+        ...(variant.desktopGatewayUrl ? [variant.desktopGatewayUrl] : []),
+        ...(variant.migrationGuideUrl ? [variant.migrationGuideUrl] : [])
+      ]))
     ]
     const launchCommands = [
       ...new Set(GUIDE_VARIANTS.flatMap(({ launchCommand }) => launchCommand ? [launchCommand] : []))

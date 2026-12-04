@@ -132,14 +132,17 @@ export default {
         'Normal output is one or more lines of text followed by a new prompt where you can type again.'
     },
     installation: {
-      explanation:
-        'The installer downloads the official client and makes its command available in your terminal.',
+      explanation: 'Run the installation command in your terminal.',
+      npmRequired: 'Install Node.js with npm, then run this command in PowerShell.',
       expectedResult:
         'The installation finishes without an error and the version command prints a version number.',
       restartShell:
         'If the command is not found after installation, close this terminal, open a new one, and run the version check again. Your files are not affected.',
       downloadDesktop: 'Download the desktop app',
-      cliFallback: 'Prefer the command line? Use this CLI fallback:',
+      cliFallback: 'If you already have Node.js, you can also install the CLI with npm.',
+      desktopCLI: 'The setup and launch commands in this guide are for the CLI.',
+      desktopGateway: 'Set up third-party inference in Claude Desktop',
+      migrateOpenCode: 'OpenCode 1 and 2 use the same command. Read the migration guide before upgrading.',
       officialSource: 'Open the official installation instructions'
     },
     apiKey: {
@@ -162,14 +165,15 @@ export default {
       mergeWarning:
         'If a configuration file already exists, merge these settings into it. Do not replace unrelated settings.',
       restartInstruction:
-        'After saving every required file, fully close the client and terminal, then open them again.',
+        'After saving configuration files, fully close the client and open it again. If you set environment variables in a terminal, launch the client from that same terminal.',
       reselectAfterRefresh:
         'For your security, the selected key is not saved. Choose it again after refreshing this page.'
     },
     firstRun: {
       promptLabel: 'Safe first prompt',
       prompt: 'Explain the purpose of this project in three short bullet points. Do not change any files.',
-      restartInstruction: 'Close any running client session, open a new terminal, and launch the client again.',
+      restartInstruction:
+        'Start a new session in your client. If you set environment variables, launch from the same terminal.',
       expectedResult:
         'A successful result is a relevant explanation or a request for more context. The exact wording may differ.',
       confirmSuccess: 'I received a useful response'
@@ -177,8 +181,8 @@ export default {
     troubleshooting: {
       version: 'Confirm that the version command prints a version number.',
       filePath: 'Confirm that each configuration file was saved at the displayed path.',
-      baseUrl: 'Confirm that the configured service address exactly matches the displayed address.',
-      restart: 'Close every client and terminal window, then open a new terminal and try again.',
+      baseUrl: 'Check the service address against the generated configuration, including any path such as /v1.',
+      restart: 'Restart the client. If you need a new terminal, set the environment variables again before launching.',
       authentication: 'If authentication fails, confirm that the selected API key is active and compatible.',
       connection: 'If the connection fails, check your network and retry the command.',
       shell: 'Use Terminal on macOS or Linux and PowerShell on Windows unless the official guide says otherwise.',

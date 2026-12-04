@@ -24,6 +24,7 @@ vi.mock('file-saver', () => ({
 }))
 
 import UseKeyModal from '../UseKeyModal.vue'
+import { codexModel } from '@/api/__tests__/fixtures/codexModel'
 import {
   buildClientConfigFiles,
   type SupportedGuideClient,
@@ -91,7 +92,6 @@ async function mountCodexExample(platform: 'openai' | 'unified', baseUrl: string
 
 function expectCodexFileContract(wrapper: VueWrapper, expectedBaseUrl: string) {
   const configToml = generatedFileContent(wrapper, 'config.toml')
-  const authJson = generatedFileContent(wrapper, 'auth.json')
 
   expect(configToml).toContain('model_provider = "linx2ai"')
   expect(configToml).toContain('model = "gpt-6.1-sol"')
@@ -105,9 +105,9 @@ function expectCodexFileContract(wrapper: VueWrapper, expectedBaseUrl: string) {
   expect(features).toContain('goals = true')
   expect(features).toContain('image_generation = true')
   expect(configToml).not.toContain('sk-test')
-  expect(configToml).not.toContain('env_key')
+  expect(configToml).toContain('env_key = "LINX2_API_KEY"')
   expect(configToml).not.toMatch(/^\s*(?:api_)?key\s*=/m)
-  expect(JSON.parse(authJson)).toEqual({ OPENAI_API_KEY: 'sk-test' })
+  expect(generatedFiles(wrapper).find(({ path }) => ['PowerShell', 'Terminal'].includes(path))?.content).toContain('LINX2_API_KEY')
 }
 
 function readBlobAsText(blob: Blob): Promise<string> {
@@ -155,7 +155,7 @@ describe('UseKeyModal', () => {
     const oldSignal = fetchMock.mock.calls[0]![1].signal as AbortSignal
     await wrapper.setProps({ apiKey: 'sk-new' })
     expect(oldSignal.aborted).toBe(true)
-    resolveOld({ ok: true, text: async () => JSON.stringify({ models: [{ slug: 'stale-model' }] }) })
+    resolveOld({ ok: true, text: async () => JSON.stringify({ models: [codexModel('stale-model')] }) })
     await flushPromises()
     expect(generatedFileContent(wrapper, 'config.toml')).not.toContain('stale-model')
     await wrapper.get('[data-testid="codex-model-catalog-fetch"]').trigger('click')
@@ -284,10 +284,7 @@ describe('UseKeyModal', () => {
       platform: 'unified',
       apiKey: 'sk-test',
       baseUrl: 'https://gateway.example.com/v1/',
-      windowsShell,
-      codexModelCatalogPath: client === 'codex'
-        ? '~/.codex/codex-models.json'
-        : undefined
+      windowsShell
     }).map(({ path, content }) => ({ path, content }))
 
     expect(generatedFiles(wrapper)).toEqual(expected)
@@ -429,9 +426,9 @@ describe('UseKeyModal', () => {
     expect(configToml).toBeDefined()
     expect(configToml).toContain('requires_openai_auth = false')
     expect(configToml).toContain('x-openai-actor-authorization')
-    expect(configToml).not.toContain('env_key')
-    expect(codeBlocks).toContain('{\n  "OPENAI_API_KEY": "sk-test"\n}')
-    expect(wrapper.text()).toContain('auth.json')
+    expect(configToml).toContain('env_key = "LINX2_API_KEY"')
+    expect(codeBlocks).toContain("export LINX2_API_KEY='sk-test'")
+    expect(wrapper.text()).not.toContain('auth.json')
     expect(wrapper.find('[data-testid="codex-api-key-restart-notice"]').exists()).toBe(true)
   })
 
@@ -496,13 +493,13 @@ describe('UseKeyModal', () => {
     expect(configToml).toBeDefined()
     expect(configToml).toContain('requires_openai_auth = false')
     expect(configToml).toContain('http_headers = { "x-openai-actor-authorization" = "local-image-extension" }')
-    expect(configToml).toContain('model_catalog_json = "~/.codex/codex-models.json"')
+    expect(configToml).not.toContain('model_catalog_json')
     expect(configToml).not.toContain('model_catalog_url')
-    expect(configToml).not.toContain('env_key')
+    expect(configToml).toContain('env_key = "LINX2_API_KEY"')
     expect(configToml).toContain('image_generation = true')
     expect(configToml).not.toContain('experimental_bearer_token')
-    expect(codeBlocks).toContain('{\n  "OPENAI_API_KEY": "sk-test"\n}')
-    expect(wrapper.text()).toContain('auth.json')
+    expect(codeBlocks).toContain("export LINX2_API_KEY='sk-test'")
+    expect(wrapper.text()).not.toContain('auth.json')
 
     const restartNotice = wrapper.get('[data-testid="codex-api-key-restart-notice"]')
     expect(restartNotice.text()).toContain(
@@ -975,155 +972,70 @@ describe('UseKeyModal', () => {
     expect(wrapper.find('div.bg-blue-50 > p').text()).toBe('keys.useKeyModal.openai.noteWindows')
   })
 
-  it('documents safe Codex auth.json handling in Chinese and English', () => {
-    const zhOpenAI = zhDashboard.keys.useKeyModal.openai
-    const enOpenAI = enDashboard.keys.useKeyModal.openai
-
-    expect(zhOpenAI.description).toContain('config.toml')
-    expect(zhOpenAI.description).toContain('auth.json')
-    expect(zhOpenAI.note).toContain('OPENAI_API_KEY')
-    expect(zhOpenAI.note).toContain('env_key')
-    expect(zhOpenAI.note).toContain('重启 Codex')
-    expect(zhOpenAI.noteWindows).toContain('OPENAI_API_KEY')
-    expect(zhOpenAI.noteWindows).toContain('env_key')
-    expect(zhOpenAI.noteWindows).toContain('重启 Codex')
-    expect(enOpenAI.description).toContain('config.toml')
-    expect(enOpenAI.description).toContain('auth.json')
-    expect(enOpenAI.note).toContain('OPENAI_API_KEY')
-    expect(enOpenAI.note).toContain('env_key')
-    expect(enOpenAI.note).toContain('restart Codex')
-    expect(enOpenAI.noteWindows).toContain('OPENAI_API_KEY')
-    expect(enOpenAI.noteWindows).toContain('env_key')
-    expect(enOpenAI.noteWindows).toContain('restart Codex')
+  it('documents the Codex launch environment in Chinese and English', () => {
+    for (const locale of [zhDashboard, enDashboard]) {
+      const docs = locale.keys.useKeyModal.openai
+      expect(docs.description).toContain('config.toml')
+      expect(docs.environmentHint).toContain('LINX2_API_KEY')
+      expect(docs.environmentHint).toContain('env_key')
+    }
   })
 
-  it('renders GPT-5.4 mini entry in OpenCode config', async () => {
+  it.each([
+    { platform: 'openai', provider: 'linx-openai', defaultID: 'gpt-6.1-sol', otherID: 'gpt-5.4-mini' },
+    { platform: 'anthropic', provider: 'linx-claude', defaultID: 'claude-sonnet-4-6', otherID: 'claude-opus-5-5' }
+  ] as const)('generates the OpenCode V2 $platform picker from the current Key catalog', async ({ platform, provider, defaultID, otherID }) => {
+    const manifest = { models: [
+      codexModel(otherID),
+      codexModel(defaultID, {
+        display_name: 'Preferred model',
+        input_modalities: ['text', 'image'],
+        supported_reasoning_levels: [{ effort: 'high', description: 'High effort' }]
+      })
+    ] }
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify(manifest) })
+    vi.stubGlobal('fetch', fetchMock)
     const wrapper = mount(UseKeyModal, {
-      props: {
-        show: true,
-        apiKey: 'sk-test',
-        baseUrl: 'https://example.com/v1',
-        platform: 'openai'
-      },
-      global: {
-        stubs: {
-          BaseDialog: {
-            template: '<div><slot /><slot name="footer" /></div>'
-          },
-          Icon: {
-            template: '<span />'
-          }
-        }
-      }
+      props: { show: true, apiKey: 'sk-test', baseUrl: 'https://example.com/v1', platform },
+      global: { stubs: modalStubs }
     })
+    await wrapper.findAll('button').find(button => button.text().includes('keys.useKeyModal.cliTabs.opencode'))!.trigger('click')
+    await flushPromises()
 
-    const opencodeTab = wrapper.findAll('button').find((button) =>
-      button.text().includes('keys.useKeyModal.cliTabs.opencode')
-    )
-
-    expect(opencodeTab).toBeDefined()
-    await opencodeTab!.trigger('click')
-    await nextTick()
-
-    const codeBlock = wrapper.find('pre code')
-    expect(codeBlock.exists()).toBe(true)
-    expect(codeBlock.text()).toContain('"name": "GPT-5.4 Mini"')
-    expect(codeBlock.text()).not.toContain('"name": "GPT-5.4 Nano"')
-
-    const parsed = JSON.parse(codeBlock.text())
-    expect(parsed.$schema).toBe('https://opencode.ai/config.json')
-    expect(parsed.model).toBe('openai/gpt-6.1-sol')
-    expect(parsed.small_model).toBe('openai/gpt-5.3-codex-spark')
-    expect(parsed.provider.openai.options).toEqual({
-      baseURL: 'https://example.com',
-      apiKey: 'sk-test'
+    const config = JSON.parse(generatedFileContent(wrapper, 'opencode.json'))
+    expect(config.model).toBe(`${provider}/${defaultID}`)
+    expect(config.providers[provider].settings).toEqual({ baseURL: 'https://example.com/v1', apiKey: 'sk-test' })
+    expect(Object.keys(config.providers[provider].models)).toEqual([otherID, defaultID])
+    expect(config.providers[provider].models[defaultID].capabilities).toEqual({
+      tools: true, input: ['text', 'image'], reasoning: { supported: true, effort: ['high'] }
     })
-    expect(Object.keys(parsed.provider.openai.models)).toEqual([
-      'gpt-6',
-      'gpt-6-astra',
-      'gpt-5.6',
-      'gpt-5.6-sol',
-      'gpt-5.6-terra',
-      'gpt-5.6-luna',
-      'gpt-5.5',
-      'gpt-5.4',
-      'gpt-5.4-mini',
-      'gpt-5.3-codex-spark',
-      'gpt-5.2',
-      'gpt-6.1-sol',
-      'gpt-6.1-terra',
-      'gpt-6.2-sol',
-      'gpt-6.2-astra',
-      'gpt-6-sol',
-      'gpt-6-luna',
-      'codex-mini-latest'
-    ])
-    expect(parsed.provider.openai.models).not.toHaveProperty('codex-auto-review')
-    expect(parsed.provider.openai.models).not.toHaveProperty('gpt-image-2')
-    expect(parsed.provider.openai.models).not.toHaveProperty('gpt-4o-audio-preview')
-    expect(parsed.provider.openai.models).not.toHaveProperty('gpt-4o-realtime-preview')
-    expect(wrapper.text()).toContain('keys.useKeyModal.opencode.description')
-    expect(wrapper.text()).not.toContain('keys.useKeyModal.openai.description')
+    expect(fetchMock).toHaveBeenCalledWith('https://example.com/v1/models?client_version=0.174.0', expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: 'Bearer sk-test' })
+    }))
   })
 
-  it('renders current Claude models in Anthropic OpenCode config', async () => {
+  it('clears OpenCode configuration when changing keys and never falls back to unavailable models', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, text: async () => JSON.stringify({ models: [codexModel('claude-sonnet-4-6')] }) })
+      .mockResolvedValueOnce({ ok: true, text: async () => '{"models":[]}' })
+    vi.stubGlobal('fetch', fetchMock)
     const wrapper = mount(UseKeyModal, {
-      props: {
-        show: true,
-        apiKey: 'sk-test',
-        baseUrl: 'https://example.com/v1',
-        platform: 'anthropic'
-      },
-      global: {
-        stubs: {
-          BaseDialog: {
-            template: '<div><slot /><slot name="footer" /></div>'
-          },
-          Icon: {
-            template: '<span />'
-          }
-        }
-      }
+      props: { show: true, apiKey: 'sk-first', baseUrl: 'https://example.com', platform: 'unified' },
+      global: { stubs: modalStubs }
     })
-
-    const opencodeTab = wrapper.findAll('button').find((button) =>
-      button.text().includes('keys.useKeyModal.cliTabs.opencode')
+    await wrapper.findAll('button').find(button => button.text().includes('keys.useKeyModal.cliTabs.opencode'))!.trigger('click')
+    await flushPromises()
+    expect(generatedFileContent(wrapper, 'opencode.json')).toContain('claude-sonnet-4-6')
+    await wrapper.setProps({ apiKey: 'sk-second', baseUrl: 'https://new-gateway.example.com' })
+    await flushPromises()
+    expect(generatedFiles(wrapper)).toEqual([])
+    expect(wrapper.text()).toContain('keys.useKeyModal.opencode.modelsEmpty')
+    expect(wrapper.text()).not.toContain('sk-first')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'https://new-gateway.example.com/v1/models?client_version=0.174.0',
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer sk-second' }) })
     )
-
-    expect(opencodeTab).toBeDefined()
-    await opencodeTab!.trigger('click')
-    await nextTick()
-
-    const parsed = JSON.parse(wrapper.find('pre code').text())
-    expect(parsed.model).toBe('anthropic/claude-fable-5')
-    expect(parsed.small_model).toBe('anthropic/claude-haiku-4-5-20251001')
-    expect(parsed.provider.anthropic.options).toEqual({
-      baseURL: 'https://example.com',
-      apiKey: 'sk-test'
-    })
-    expect(Object.keys(parsed.provider.anthropic.models)).toEqual([
-      'claude-opus-5-5',
-      'claude-sonnet-5-5',
-      'claude-fable-5-2',
-      'claude-mythos-5-2',
-      'claude-fable-5-1',
-      'claude-fable-5',
-      'claude-mythos-5',
-      'claude-opus-4-8',
-      'claude-opus-4-7',
-      'claude-opus-4-6',
-      'claude-opus-4-5-20251101',
-      'claude-sonnet-4-6',
-      'claude-sonnet-4-5-20250929',
-      'claude-haiku-4-5-20251001',
-      'claude-sonnet-4-20250514',
-      'claude-opus-4-20250514',
-      'claude-opus-4-1-20250805',
-      'claude-3-7-sonnet-20250219',
-      'claude-3-5-sonnet-20241022',
-      'claude-3-5-sonnet-20240620',
-      'claude-3-5-haiku-20241022'
-    ])
   })
 
   it.each([
@@ -1152,82 +1064,6 @@ describe('UseKeyModal', () => {
       .find((value) => value.includes(`"${provider}"`))
     expect(content).toBeDefined()
     expect(JSON.parse(content!).provider[provider].options.baseURL).toBe(expectedBaseURL)
-  })
-
-  it('renders GPT-5.6 and GPT-6 Astra capabilities in OpenCode config', async () => {
-    const wrapper = mount(UseKeyModal, {
-      props: {
-        show: true,
-        apiKey: 'sk-test',
-        baseUrl: 'https://example.com/v1',
-        platform: 'openai'
-      },
-      global: {
-        stubs: {
-          BaseDialog: {
-            template: '<div><slot /><slot name="footer" /></div>'
-          },
-          Icon: {
-            template: '<span />'
-          }
-        }
-      }
-    })
-
-    const opencodeTab = wrapper.findAll('button').find((button) =>
-      button.text().includes('keys.useKeyModal.cliTabs.opencode')
-    )
-    expect(opencodeTab).toBeDefined()
-    await opencodeTab!.trigger('click')
-    await nextTick()
-
-    const parsed = JSON.parse(wrapper.find('pre code').text())
-    const models = parsed.provider.openai.models
-    for (const model of ['gpt-5.6', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna']) {
-      expect(models[model]).toBeDefined()
-      expect(models[model].variants).toHaveProperty('max')
-      expect(models[model].variants).toHaveProperty('xhigh')
-    }
-    expect(models['gpt-5.6'].name).toBe('GPT-5.6 (Sol)')
-    for (const id of ['gpt-6.2-sol', 'gpt-6.2-astra']) {
-      expect(models[id].variants).not.toHaveProperty('none')
-      expect(models[id].limit).toEqual({ context: 1050000, output: 128000 })
-    }
-    expect(models['gpt-6.1-sol'].variants).not.toHaveProperty('none')
-    expect(models['gpt-6-sol'].variants).toHaveProperty('none')
-    expect(models['gpt-6-luna'].limit).toEqual({ context: 1050000, output: 128000 })
-    expect(models['gpt-6']).toEqual({
-      name: 'GPT-6 (Astra)',
-      limit: { context: 1050000, output: 128000 },
-      options: { store: false },
-      variants: { low: {}, medium: {}, high: {}, xhigh: {}, max: {} }
-    })
-    expect(models['gpt-6-astra']).toEqual({
-      name: 'GPT-6 Astra',
-      limit: { context: 1050000, output: 128000 },
-      options: { store: false },
-      variants: { low: {}, medium: {}, high: {}, xhigh: {}, max: {} }
-    })
-  })
-
-  it('exports Claude 5.5 models on the Anthropic provider with adaptive defaults', async () => {
-    const wrapper = mount(UseKeyModal, {
-      props: { show: true, apiKey: 'sk-test', baseUrl: 'https://example.com/v1', platform: 'anthropic' },
-      global: { stubs: { BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' }, Icon: { template: '<span />' } } }
-    })
-    const tab = wrapper.findAll('button').find(button => button.text().includes('keys.useKeyModal.cliTabs.opencode'))
-    expect(tab).toBeDefined()
-    await tab!.trigger('click')
-    await nextTick()
-    const models = JSON.parse(wrapper.find('pre code').text()).provider.anthropic.models
-    expect(models['claude-opus-5-5'].limit).toEqual({ context: 1000000, output: 128000 })
-    expect(models['claude-opus-5-5'].options).toEqual({ thinking: { type: 'adaptive' }, effort: 'medium' })
-    expect(models['claude-opus-5-5'].variants.xhigh.effort).toBe('xhigh')
-    expect(models['claude-opus-5-5'].variants).not.toHaveProperty('none')
-    expect(models['claude-sonnet-5-5'].limit).toEqual({ context: 1000000, output: 128000 })
-    expect(models['claude-sonnet-5-5'].options).toEqual({ thinking: { type: 'adaptive' }, effort: 'high' })
-    expect(models['claude-sonnet-5-5'].variants.xhigh.effort).toBe('xhigh')
-    expect(models['claude-sonnet-5-5'].variants).not.toHaveProperty('none')
   })
 
   it('renders Claude Fable 5 OpenCode config with adaptive thinking', async () => {
@@ -1290,11 +1126,10 @@ describe('UseKeyModal', () => {
       status: 200,
       text: async () => JSON.stringify({
         models: [
-          {
-            slug: 'glm-5.3',
+          codexModel('glm-5.3', {
             default_reasoning_level: 'none',
-            supported_reasoning_levels: [{ effort: 'none' }]
-          }
+            supported_reasoning_levels: [{ effort: 'none', description: 'No reasoning' }]
+          })
         ]
       })
     }))
@@ -1325,7 +1160,7 @@ describe('UseKeyModal', () => {
       .map((code) => code.text())
       .find((content) => content.includes('model_provider = "linx2ai"'))
     expect(configToml).toContain('model = "glm-5.3"')
-    expect(configToml).toContain('model_catalog_json = "~/.codex/codex-models.json"')
+    expect(configToml).not.toContain('model_catalog_json')
     expect(configToml).not.toContain('model_reasoning_effort')
 
     const downloadButton = wrapper.findAll('button').find((button) =>
@@ -1335,11 +1170,12 @@ describe('UseKeyModal', () => {
     await downloadButton!.trigger('click')
 
     expect(saveAsMock).toHaveBeenCalledTimes(1)
+    expect(generatedFileContent(wrapper, 'config.toml')).toContain('model_catalog_json = "~/.codex/codex-models.json"')
     expect(saveAsMock.mock.calls[0]?.[1]).toBe('codex-models.json')
     await expect(readBlobAsText(saveAsMock.mock.calls[0]?.[0] as Blob)).resolves.toContain('glm-5.3')
   })
 
-  it.each(['openai', 'unified'] as const)('defaults %s to local catalogs and offers remote mode without changing auth', async (platform) => {
+  it.each(['openai', 'unified'] as const)('keeps %s local catalogs optional and binds remote authentication', async (platform) => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = await mountCodexExample(platform, 'https://example.com/v1/')
@@ -1348,18 +1184,22 @@ describe('UseKeyModal', () => {
     for (const os of ['macOS / Linux', 'Windows']) {
       await wrapper.findAll('button').find(button => button.text().trim() === os)!.trigger('click')
       const localConfig = generatedFileContent(wrapper, 'config.toml')
-      expect(localConfig).toContain('model_catalog_json = "~/.codex/codex-models.json"')
+      expect(localConfig).not.toContain('model_catalog_json')
       expect(localConfig).not.toContain('model_catalog_url')
       expect(localConfig).not.toContain('api_key_model_discovery')
-      expect(localConfig.indexOf('model_catalog_json')).toBeLessThan(localConfig.indexOf('[model_providers.linx2ai]'))
       await mode.setValue('remote')
       const remoteConfig = generatedFileContent(wrapper, 'config.toml')
       expect(remoteConfig).toContain('model_catalog_url = "https://example.com/v1/models"')
       expect(remoteConfig).not.toContain('model_catalog_json')
+      expect(remoteConfig).not.toMatch(/^model = /m)
+      expect(remoteConfig).not.toMatch(/^review_model = /m)
       expect(remoteConfig).toContain('[features]\napi_key_model_discovery = true\nimage_generation = true\ngoals = true')
       expect(remoteConfig.indexOf('model_catalog_url')).toBeGreaterThan(remoteConfig.indexOf('[model_providers.linx2ai]'))
-      expectCodexFileContract(wrapper, 'https://example.com')
+      expect(remoteConfig).toContain('env_key = "LINX2_API_KEY"')
+      expect(generatedFiles(wrapper).some(({ path }) => path.endsWith('auth.json'))).toBe(false)
+      expect(generatedFileContent(wrapper, os === 'Windows' ? 'PowerShell' : 'Terminal')).toContain('LINX2_API_KEY')
       await mode.setValue('file')
+      expectCodexFileContract(wrapper, 'https://example.com')
     }
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -1367,7 +1207,7 @@ describe('UseKeyModal', () => {
   it.each([1024 * 1024 - 1, 1024 * 1024, 1024 * 1024 + 1])(
     'uses file mode only when the manifest exceeds the remote byte limit (%s bytes)',
     async (responseBytes) => {
-      const manifest = { models: [{ slug: 'gpt-5.5', description: '' }] }
+      const manifest = { models: [codexModel('gpt-6.1-sol')] }
       manifest.models[0]!.description = 'x'.repeat(responseBytes - JSON.stringify(manifest).length)
       const responseText = JSON.stringify(manifest)
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
@@ -1401,12 +1241,13 @@ describe('UseKeyModal', () => {
       const config = wrapper.findAll('pre code').map((code) => code.text())
         .find((content) => content.includes('model_provider = "linx2ai"'))!
       if (oversized) {
-        expect(config).toContain('model_catalog_json = "~/.codex/codex-models.json"')
+        expect(config).not.toContain('model_catalog_json')
         expect(config).not.toContain('model_catalog_url')
         expect(wrapper.text()).toContain('keys.useKeyModal.codexModelCatalog.oversized')
         await wrapper.findAll('button').find((button) =>
           button.text().includes('keys.useKeyModal.codexModelCatalog.download')
         )!.trigger('click')
+        expect(generatedFileContent(wrapper, 'config.toml')).toContain('model_catalog_json = "~/.codex/codex-models.json"')
         const downloaded = saveAsMock.mock.calls[0]?.[0] as Blob
         expect(JSON.parse(await readBlobAsText(downloaded))).toEqual(manifest)
 

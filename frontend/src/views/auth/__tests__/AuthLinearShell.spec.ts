@@ -11,11 +11,13 @@ const fetchPublicSettings = vi.hoisted(() => vi.fn())
 const login = vi.hoisted(() => vi.fn())
 const showError = vi.hoisted(() => vi.fn())
 const showWarning = vi.hoisted(() => vi.fn())
+const publicGateway = vi.hoisted(() => ({ baseUrl: '' }))
 
 vi.mock('@/stores', () => ({
   useAppStore: () => ({
     siteName: 'LINX2.AI',
     siteLogo: '',
+    apiBaseUrl: publicGateway.baseUrl,
     cachedPublicSettings: { site_subtitle: 'AI 网关平台 · linx2.ai' },
     publicSettingsLoaded: true,
     fetchPublicSettings,
@@ -82,6 +84,7 @@ describe('Auth LINX2 shell', () => {
     login.mockReset()
     showError.mockReset()
     showWarning.mockReset()
+    publicGateway.baseUrl = ''
   })
 
   it('renders auth layout as a LINX2 product entry shell', () => {
@@ -97,11 +100,20 @@ describe('Auth LINX2 shell', () => {
     expect(wrapper.text()).toContain('LINX2.AI')
     expect(wrapper.text()).toContain('一个入口接入 Claude Code、Codex 与 OpenAI。')
     expect(wrapper.text()).toContain('Anthropic · OpenAI')
+    expect(wrapper.text()).toContain(window.location.origin)
     expect(wrapper.text()).not.toContain('Gemini')
     expect(wrapper.text()).not.toContain('Linear')
     expect(wrapper.text()).not.toContain('订阅转 API')
     expect(wrapper.text()).not.toContain('Subscription to API')
     expect(wrapper.html()).not.toContain('blur-3xl')
+  })
+
+  it('shows the configured gateway root in the auth product panel', () => {
+    publicGateway.baseUrl = 'https://gateway.example.com/relay/v1/'
+    const wrapper = mount(AuthLayout)
+    const panel = wrapper.get('[data-testid="auth-product-panel"]')
+    expect(panel.text()).toContain('https://gateway.example.com/relay')
+    expect(panel.text()).not.toContain('/relay/v1')
   })
 
   it('uses i18n copy for the product panel instead of hardcoded English', () => {

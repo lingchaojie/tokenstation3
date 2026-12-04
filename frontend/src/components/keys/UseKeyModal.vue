@@ -172,6 +172,15 @@
           </div>
         </div>
 
+        <div v-if="loadOpenCodeModels && currentFiles.length === 0" class="flex items-center gap-3 text-sm text-gray-600 dark:text-gray-400">
+          <p role="status">
+            {{ t(`keys.useKeyModal.opencode.models${openCodeCatalogStatus === 'error' ? 'Error' : openCodeCatalogStatus === 'ready' ? 'Empty' : 'Loading'}`) }}
+          </p>
+          <button v-if="openCodeCatalogStatus !== 'loading'" type="button" class="btn btn-secondary btn-sm" @click="retryOpenCodeCatalog">
+            {{ t('keys.useKeyModal.codexModelCatalog.retry') }}
+          </button>
+        </div>
+
         <section
           v-if="showCodexModelCatalog"
           data-testid="codex-model-catalog"
@@ -273,7 +282,9 @@ import { saveAs } from 'file-saver'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useClipboard } from '@/composables/useClipboard'
+import { useOpenCodeCatalog } from '@/composables/useOpenCodeCatalog'
 import { buildCodexModelCatalogUrl, fetchCodexModelsManifest } from '@/api/codex'
+import { usesOpenCodeGatewayCatalog } from '@/api/openCodeCatalog'
 import type { GroupPlatform } from '@/types'
 import { DEFAULT_OPENAI_CLIENT_MODEL } from '@/constants/clientModels'
 import { buildClientConfigFiles, getDefaultCodexAuthMode } from './clientConfigFiles'
@@ -326,9 +337,16 @@ const codexModelManifestState = ref<CodexModelManifestState>('idle')
 const codexModelManifestContent = ref('')
 const codexModelManifestModelCount = ref(0)
 const codexModelCatalogMode = ref<'remote' | 'file'>('file')
+const codexModelCatalogDownloaded = ref(false)
 const codexModelManifestResponseBytes = ref(0)
 const codexModelCatalogOversized = computed(() => codexModelManifestResponseBytes.value > 1024 * 1024)
 const codexModelCatalogUrl = computed(() => buildCodexModelCatalogUrl(props.baseUrl))
+const loadOpenCodeModels = computed(() => props.show && activeClientTab.value === 'opencode' &&
+  props.platform !== null && usesOpenCodeGatewayCatalog(props.platform))
+const { status: openCodeCatalogStatus, models: openCodeModels, retry: retryOpenCodeCatalog } =
+  useOpenCodeCatalog(() => loadOpenCodeModels.value && props.platform && props.apiKey
+    ? { baseUrl: props.baseUrl, apiKey: props.apiKey }
+    : null)
 let codexModelManifestController: AbortController | null = null
 let codexModelManifestRequestID = 0
 
@@ -684,6 +702,7 @@ function resetCodexModelManifest() {
   codexModelManifestContent.value = ''
   codexModelManifestModelCount.value = 0
   codexModelManifestResponseBytes.value = 0
+  codexModelCatalogDownloaded.value = false
 }
 
 async function loadCodexModelManifest() {
@@ -694,6 +713,7 @@ async function loadCodexModelManifest() {
   const requestID = ++codexModelManifestRequestID
   codexModelManifestController = controller
   codexModelManifestState.value = 'loading'
+  codexModelCatalogDownloaded.value = false
 
   try {
     const result = await fetchCodexModelsManifest(props.baseUrl, props.apiKey, controller.signal)
@@ -724,6 +744,7 @@ function downloadCodexModelManifest() {
     new Blob([codexModelManifestContent.value], { type: 'application/json;charset=utf-8' }),
     'codex-models.json'
   )
+  codexModelCatalogDownloaded.value = true
 }
 
 const codexCatalogModelSlugs = computed(() =>
@@ -773,7 +794,7 @@ const comment = (value: string) => wrapToken('text-slate-500', value)
 // Syntax highlighting helpers
 // Generate file configs based on platform and active tab
 const currentFiles = computed((): FileConfig[] => {
-  const baseUrl = props.baseUrl || window.location.origin
+  const baseUrl = props.baseUrl.trim() || window.location.origin
   const apiKey = props.apiKey
   const baseRoot = baseUrl.replace(/\/v1\/?$/, '').replace(/\/+$/, '')
   const apiBase = baseRoot
@@ -796,8 +817,9 @@ const currentFiles = computed((): FileConfig[] => {
     const sharedBaseUrl = activeClientTab.value === 'claude' && props.platform === 'antigravity'
       ? `${baseRoot}/antigravity`
       : baseUrl
+    const useRemoteCodexCatalog = activeClientTab.value === 'codex' && codexModelCatalogMode.value === 'remote'
     const hasCodexCatalog = activeClientTab.value === 'codex' && Boolean(codexModelManifestContent.value)
-    const codexModel = activeClientTab.value === 'codex'
+    const codexModel = activeClientTab.value === 'codex' && (!useRemoteCodexCatalog || codexCatalogModelSlugs.value.length > 0)
       ? selectCodexCatalogModel(preferredCodexModel(props.platform))
       : undefined
     const codexReasoningEffort = hasCodexCatalog && codexModel
@@ -817,28 +839,28 @@ const currentFiles = computed((): FileConfig[] => {
       codexAuthMode: codexAuthMode.value,
       codexModel,
       codexReasoningEffort,
-      codexModelCatalogPath: activeClientTab.value === 'codex' && codexModelCatalogMode.value === 'file'
+      codexModelCatalogPath: activeClientTab.value === 'codex' && codexModelCatalogMode.value === 'file' &&
+        codexModelManifestState.value === 'ready' && codexModelCatalogDownloaded.value
         ? CODEX_MODEL_CATALOG_CONFIG_PATH
         : undefined,
-      codexModelCatalogUrl: activeClientTab.value === 'codex' && codexModelCatalogMode.value === 'remote'
-        ? codexModelCatalogUrl.value
-        : undefined
+      codexModelCatalogUrl: useRemoteCodexCatalog ? codexModelCatalogUrl.value : undefined
     }).map(({ hintKey, ...file }) => hintKey
       ? { ...file, hint: t(hintKey) }
       : file)
   }
 
   if (activeClientTab.value === 'opencode') {
+    if (props.platform && usesOpenCodeGatewayCatalog(props.platform)) {
+      return buildClientConfigFiles({
+        client: 'opencode',
+        platform: props.platform,
+        os: /Win/i.test(navigator.userAgent) ? 'windows' : 'macos',
+        apiKey,
+        baseUrl,
+        openCodeModels: openCodeModels.value
+      }).map(({ hintKey, ...file }) => hintKey ? { ...file, hint: t(hintKey) } : file)
+    }
     switch (props.platform) {
-      case 'unified':
-        return [
-          generateOpenCodeConfig('anthropic', apiBase, apiKey, 'opencode.json (Claude)'),
-          generateOpenCodeConfig('openai', apiBase, apiKey, 'opencode.json (OpenAI)')
-        ]
-      case 'anthropic':
-        return [generateOpenCodeConfig('anthropic', apiBase, apiKey)]
-      case 'openai':
-        return [generateOpenCodeConfig('openai', apiBase, apiKey)]
       case 'gemini':
         return [generateOpenCodeConfig('gemini', geminiBase, apiKey)]
       case 'antigravity':
@@ -849,7 +871,7 @@ const currentFiles = computed((): FileConfig[] => {
       case 'grok':
         return [generateOpenCodeConfig('grok', apiBase, apiKey)]
       default:
-        return [generateOpenCodeConfig('openai', apiBase, apiKey)]
+        return []
     }
   }
 
@@ -1320,61 +1342,6 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
       }
     }
   }
-  const reasoningVariants = {
-    low: {},
-    medium: {},
-    high: {},
-    xhigh: {}
-  }
-  const maxReasoningVariants = {
-    ...reasoningVariants,
-    max: {}
-  }
-  const openaiModel = (name: string, context: number, output = 128000, variants: Record<string, object> = reasoningVariants) => ({
-    name,
-    limit: {
-      context,
-      output
-    },
-    options: {
-      store: false
-    },
-    variants
-  })
-  const openaiModels = {
-    'gpt-6': openaiModel('GPT-6 (Astra)', 1050000, 128000, maxReasoningVariants),
-    'gpt-6-astra': openaiModel('GPT-6 Astra', 1050000, 128000, maxReasoningVariants),
-    'gpt-5.6': openaiModel('GPT-5.6 (Sol)', 1050000, 128000, maxReasoningVariants),
-    'gpt-5.6-sol': openaiModel('GPT-5.6 Sol', 1050000, 128000, maxReasoningVariants),
-    'gpt-5.6-terra': openaiModel('GPT-5.6 Terra', 1050000, 128000, maxReasoningVariants),
-    'gpt-5.6-luna': openaiModel('GPT-5.6 Luna', 1050000, 128000, maxReasoningVariants),
-    'gpt-5.5': openaiModel('GPT-5.5', 1050000),
-    'gpt-5.4': openaiModel('GPT-5.4', 1050000),
-    'gpt-5.4-mini': openaiModel('GPT-5.4 Mini', 400000),
-    'gpt-5.3-codex-spark': openaiModel('GPT-5.3 Codex Spark', 128000, 32000),
-    'gpt-5.2': openaiModel('GPT-5.2', 400000),
-    'gpt-6.1-sol': openaiModel('GPT-6.1 Sol', 1050000, 128000, maxReasoningVariants),
-    'gpt-6.1-terra': openaiModel('GPT-6.1 Terra', 1050000, 128000, { none: {}, ...maxReasoningVariants }),
-    'gpt-6.2-sol': openaiModel('GPT-6.2 Sol', 1050000, 128000, maxReasoningVariants),
-    'gpt-6.2-astra': openaiModel('GPT-6.2 Astra', 1050000, 128000, maxReasoningVariants),
-    'gpt-6-sol': openaiModel('GPT-6 Sol', 1050000, 128000, { none: {}, ...maxReasoningVariants }),
-    'gpt-6-luna': openaiModel('GPT-6 Luna', 1050000, 128000, { none: {}, ...maxReasoningVariants }),
-    'codex-mini-latest': {
-      name: 'Codex Mini',
-      limit: {
-        context: 200000,
-        output: 100000
-      },
-      options: {
-        store: false
-      },
-      variants: {
-        low: {},
-        medium: {},
-        high: {}
-      }
-    }
-  }
   const geminiModels = {
     'gemini-2.0-flash': {
       name: 'Gemini 2.0 Flash',
@@ -1631,45 +1598,6 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
   const claudeAdaptive = (name: string) => claudeModel(name, 1048576, 128000, { type: 'adaptive' })
   const claudeThinking = (name: string, output = 128000) =>
     claudeModel(name, 200000, output, { budgetTokens: 24576, type: 'enabled' })
-  const claudeModels = {
-    'claude-opus-5-5': {
-      ...claudeModel('Claude Opus 5.5', 1000000, 128000, { type: 'adaptive' }),
-      options: { thinking: { type: 'adaptive' }, effort: 'medium' },
-      variants: Object.fromEntries(['low', 'medium', 'high', 'xhigh', 'max'].map(effort => [effort, { effort }]))
-    },
-    'claude-sonnet-5-5': {
-      ...claudeModel('Claude Sonnet 5.5', 1000000, 128000, { type: 'adaptive' }),
-      options: { thinking: { type: 'adaptive' }, effort: 'high' },
-      variants: Object.fromEntries(['low', 'medium', 'high', 'xhigh', 'max'].map(effort => [effort, { effort }]))
-    },
-    'claude-fable-5-2': {
-      ...claudeModel('Claude Fable 5.2', 1000000, 128000, { type: 'adaptive' }),
-      options: { thinking: { type: 'adaptive' }, effort: 'high' },
-      variants: Object.fromEntries(['low', 'medium', 'high', 'xhigh', 'max'].map(effort => [effort, { effort }]))
-    },
-    'claude-mythos-5-2': {
-      ...claudeModel('Claude Mythos 5.2', 1000000, 128000, { type: 'adaptive' }),
-      options: { thinking: { type: 'adaptive' }, effort: 'high' },
-      variants: Object.fromEntries(['low', 'medium', 'high', 'xhigh', 'max'].map(effort => [effort, { effort }]))
-    },
-    'claude-fable-5-1': claudeAdaptive('Claude Fable 5.1'),
-    'claude-fable-5': claudeAdaptive('Claude Fable 5'),
-    'claude-mythos-5': claudeAdaptive('Claude Mythos 5'),
-    'claude-opus-4-8': claudeModel('Claude Opus 4.8', 200000, 128000),
-    'claude-opus-4-7': claudeModel('Claude Opus 4.7', 200000, 128000),
-    'claude-opus-4-6': claudeModel('Claude Opus 4.6', 200000, 128000),
-    'claude-opus-4-5-20251101': claudeModel('Claude Opus 4.5', 200000, 128000),
-    'claude-sonnet-4-6': claudeThinking('Claude Sonnet 4.6', 64000),
-    'claude-sonnet-4-5-20250929': claudeModel('Claude Sonnet 4.5', 200000, 64000),
-    'claude-haiku-4-5-20251001': claudeModel('Claude Haiku 4.5', 200000, 64000),
-    'claude-sonnet-4-20250514': claudeModel('Claude Sonnet 4', 200000, 64000),
-    'claude-opus-4-20250514': claudeModel('Claude Opus 4', 200000, 128000),
-    'claude-opus-4-1-20250805': claudeModel('Claude Opus 4.1', 200000, 128000),
-    'claude-3-7-sonnet-20250219': claudeModel('Claude Sonnet 3.7', 200000, 64000),
-    'claude-3-5-sonnet-20241022': claudeModel('Claude Sonnet 3.5 20241022', 200000, 8192),
-    'claude-3-5-sonnet-20240620': claudeModel('Claude Sonnet 3.5 20240620', 200000, 8192),
-    'claude-3-5-haiku-20241022': claudeModel('Claude Haiku 3.5', 200000, 8192)
-  }
   const antigravityClaudeModels = {
     'claude-fable-5-1': claudeAdaptive('Claude Fable 5.1'),
     'claude-fable-5': claudeAdaptive('Claude Fable 5'),
@@ -1711,9 +1639,6 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
   if (platform === 'gemini') {
     provider[platform].npm = '@ai-sdk/google'
     provider[platform].models = geminiModels
-  } else if (platform === 'anthropic') {
-    provider[platform].npm = '@ai-sdk/anthropic'
-    provider[platform].models = claudeModels
   } else if (platform === 'antigravity-claude') {
     provider[platform].npm = '@ai-sdk/anthropic'
     provider[platform].name = 'Antigravity (Claude)'
@@ -1722,8 +1647,6 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
     provider[platform].npm = '@ai-sdk/google'
     provider[platform].name = 'Antigravity (Gemini)'
     provider[platform].models = antigravityGeminiModels
-  } else if (platform === 'openai') {
-    provider[platform].models = openaiModels
   } else if (platform === 'grok') {
     // Custom provider pointing at Sub2API OpenAI-compatible Responses/Chat endpoints.
     provider[platform].npm = '@ai-sdk/openai-compatible'
@@ -1731,33 +1654,12 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
     provider[platform].models = grokModels
   }
 
-  const agent =
-    platform === 'openai'
-      ? {
-          build: {
-            options: {
-              store: false
-            }
-          },
-          plan: {
-            options: {
-              store: false
-            }
-          }
-        }
-      : undefined
   const defaultModelByPlatform: Record<string, string> = {
-    anthropic: 'anthropic/claude-fable-5',
-    openai: props.platform === 'openai' || props.platform === 'unified'
-      ? `openai/${DEFAULT_OPENAI_CLIENT_MODEL}`
-      : 'openai/gpt-5.5',
     gemini: 'gemini/gemini-2.5-flash',
     'antigravity-claude': 'antigravity-claude/claude-fable-5',
     'antigravity-gemini': 'antigravity-gemini/gemini-2.5-flash'
   }
   const smallModelByPlatform: Record<string, string> = {
-    anthropic: 'anthropic/claude-haiku-4-5-20251001',
-    openai: 'openai/gpt-5.3-codex-spark',
     gemini: 'gemini/gemini-2.0-flash',
     'antigravity-claude': 'antigravity-claude/claude-sonnet-4-5',
     'antigravity-gemini': 'antigravity-gemini/gemini-2.5-flash-lite'
@@ -1770,8 +1672,7 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
       $schema: 'https://opencode.ai/config.json',
       ...(defaultModel ? { model: defaultModel } : {}),
       ...(smallModel ? { small_model: smallModel } : {}),
-      provider,
-      ...(agent ? { agent } : {})
+      provider
     },
     null,
     2

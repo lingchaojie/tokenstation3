@@ -2,6 +2,7 @@ package routes
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -39,6 +40,10 @@ func (s codexModelsRouteDefaultGroupsStub) GetDefaultAPIKeyGroupID(_ context.Con
 type codexModelsRouteAccountRepoStub struct {
 	service.AccountRepository
 	byGroup map[int64][]service.Account
+}
+
+func (s codexModelsRouteAccountRepoStub) ListSchedulableByGroupID(_ context.Context, groupID int64) ([]service.Account, error) {
+	return append([]service.Account(nil), s.byGroup[groupID]...), nil
 }
 
 func (s codexModelsRouteAccountRepoStub) ListModelAvailabilityCandidates(
@@ -90,7 +95,7 @@ func TestGatewayRoutesUnifiedCodexModelsManifestUsesLocalHandler(t *testing.T) {
 				"model_mapping": map[string]any{"shared-model": "anthropic-upstream", "claude-public": "claude-upstream"},
 			}}},
 			openAIGroupID: {{ID: 61, Platform: service.PlatformOpenAI, Credentials: map[string]any{
-				"model_mapping": map[string]any{"shared-model": "openai-upstream", "gpt-public": "gpt-upstream"},
+				"model_mapping": map[string]any{"shared-model": "openai-upstream", "a-gpt-public": "gpt-upstream"},
 			}}},
 		}},
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
@@ -131,13 +136,30 @@ func TestGatewayRoutesUnifiedCodexModelsManifestUsesLocalHandler(t *testing.T) {
 			require.NotPanics(t, func() { router.ServeHTTP(rec, req) })
 
 			require.Equal(t, http.StatusOK, rec.Code)
-			require.JSONEq(t, `{
-				"models": [
-					{"slug": "claude-public"},
-					{"slug": "gpt-public"},
-					{"slug": "shared-model"}
-				]
-			}`, rec.Body.String())
+			var manifest struct {
+				Models []struct {
+					Slug        string `json:"slug"`
+					DisplayName string `json:"display_name"`
+				} `json:"models"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &manifest))
+			require.Len(t, manifest.Models, 3)
+			require.Equal(t, "a-gpt-public", manifest.Models[0].Slug)
+			require.Equal(t, "claude-public", manifest.Models[1].Slug)
+			require.Equal(t, "shared-model", manifest.Models[2].Slug)
+			for _, model := range manifest.Models {
+				require.NotEmpty(t, model.DisplayName)
+			}
+
+			etag := rec.Header().Get("ETag")
+			require.NotEmpty(t, etag)
+			revalidation := httptest.NewRequest(http.MethodGet, req.URL.String(), nil)
+			revalidation.Header.Set("If-None-Match", etag)
+			revalidated := httptest.NewRecorder()
+			router.ServeHTTP(revalidated, revalidation)
+			require.Equal(t, http.StatusNotModified, revalidated.Code)
+			require.Equal(t, etag, revalidated.Header().Get("ETag"))
+			require.Empty(t, revalidated.Body.String())
 		})
 	}
 }

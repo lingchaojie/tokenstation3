@@ -440,9 +440,9 @@
 
                 <div class="bg-linear-surface-1 p-5 text-left sm:p-6">
                   <p class="linx-section-kicker">{{ copy.gw.baseUrlTitle }}</p>
-                  <pre class="font-mono-brand mt-4 overflow-x-auto rounded-xl border border-linear-hairline bg-linear-canvas p-4 text-left text-xs leading-6 text-linear-ink-muted"><code><span class="text-primary-300">ANTHROPIC_BASE_URL</span>=https://linx2.ai/api
-<span class="text-primary-300">ANTHROPIC_API_KEY</span>={LINX2_AI_API}
-<span class="text-primary-300">OPENAI_BASE_URL</span>=https://linx2.ai/api
+                  <pre class="font-mono-brand mt-4 overflow-x-auto rounded-xl border border-linear-hairline bg-linear-canvas p-4 text-left text-xs leading-6 text-linear-ink-muted"><code><span class="text-primary-300">ANTHROPIC_BASE_URL</span>={{ anthropicBaseUrl }}
+<span class="text-primary-300">ANTHROPIC_AUTH_TOKEN</span>={LINX2_AI_API}
+<span class="text-primary-300">OPENAI_BASE_URL</span>={{ openAIBaseUrl }}
 <span class="text-primary-300">OPENAI_API_KEY</span>={LINX2_AI_API}</code></pre>
                   <div class="mt-4 grid grid-cols-3 gap-2">
                     <div v-for="metric in metrics" :key="metric.label" class="linx-panel p-3 text-center">
@@ -843,6 +843,7 @@ import {
 } from '@/utils/modelCatalog'
 import { sanitizeUrl } from '@/utils/url'
 import { FeatureFlags, isFeatureFlagEnabled } from '@/utils/featureFlags'
+import { gatewayRoot, openAIV1BaseUrl } from '@/utils/gatewayBaseUrl'
 
 const { t, locale } = useI18n()
 
@@ -859,6 +860,9 @@ const siteSubtitle = computed(() => appStore.cachedPublicSettings?.site_subtitle
 const brandLogo = computed(() => siteLogo.value || brandIconUrl)
 const usesDefaultBrand = computed(() => siteName.value.trim().toUpperCase() === DEFAULT_SITE_NAME)
 const docUrl = computed(() => sanitizeUrl(appStore.cachedPublicSettings?.doc_url || appStore.docUrl || ''))
+const configuredGatewayBaseUrl = computed(() => appStore.cachedPublicSettings?.api_base_url?.trim() || window.location.origin)
+const anthropicBaseUrl = computed(() => gatewayRoot(configuredGatewayBaseUrl.value))
+const openAIBaseUrl = computed(() => openAIV1BaseUrl(configuredGatewayBaseUrl.value))
 const homeContent = computed(() => appStore.cachedPublicSettings?.home_content || '')
 const trimmedHomeContent = computed(() => homeContent.value.trim())
 const renderedHomeContent = computed(() => DOMPurify.sanitize(marked.parse(homeContent.value) as string))

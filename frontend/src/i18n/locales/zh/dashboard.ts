@@ -247,21 +247,22 @@ export default {
       copy: '复制',
       copied: '已复制',
       note: '这些环境变量将在当前终端会话中生效。如需永久配置，请将其添加到 ~/.bashrc、~/.zshrc 或相应的配置文件中。',
-      claudeSettingsHint: '用户级持久配置。此文件包含 API 密钥，请勿提交到项目仓库。',
+      claudeSettingsHint: 'Claude Code CLI 持久配置。此文件与上方终端命令任选一种，密钥请勿写入项目文件。',
       noGroupTitle: '请先分配分组',
 	  noGroupDescription:
 		'此 API 密钥尚未分配分组，请先在密钥列表中点击分组列进行分配，然后才能查看使用配置。',
 	  openai: {
-		description: '请同时保存下方的 config.toml 和 auth.json 到 Codex CLI 配置目录，两个文件缺一不可。',
-		authModeTitle: 'Codex 认证模式',
-		authModeDescription: '兼容模式保留旧版 Codex 配置；API Key Mode 用于启用客户端图片执行器。',
+		description: '保存 config.toml，再按下方示例配置密钥。',
+		authModeTitle: 'Codex 配置模式',
+		authModeDescription: '两种模式都通过 LINX2_API_KEY 鉴权。图片生成模式会启用客户端图片工具。',
 		authModeLegacy: '兼容模式',
-		authModeApiKey: 'API Key Mode',
+		authModeApiKey: '图片生成模式',
 		authModeApiKeyRestartNotice: '保存此配置后，必须完全退出并重启 Codex Desktop 或 CLI，然后新建 task，让客户端重新构建工具注册表。',
-        configTomlHint: '请确保以下内容位于 config.toml 文件的开头部分',
-        note: '如果 auth.json 已存在，请只合并 OPENAI_API_KEY 字段，不要覆盖其他登录信息。不要把真实密钥写入 env_key；本示例使用 auth.json。保存后请完全退出并重启 Codex，再创建一个新会话。macOS/Linux 用户可运行 mkdir -p ~/.codex 创建目录。',
+        configTomlHint: '合并配置时，将顶层字段放在各个 TOML 表之前。',
+        environmentHint: '在终端设置 LINX2_API_KEY 后，从同一终端启动 codex。env_key 填写的是变量名。',
+        note: '执行下方终端命令，再从同一终端启动 Codex。默认配置目录为 ~/.codex。',
         noteWindows:
-          '如果 auth.json 已存在，请只合并 OPENAI_API_KEY 字段，不要覆盖其他登录信息。不要把真实密钥写入 env_key；本示例使用 auth.json。保存后请完全退出并重启 Codex，再创建一个新会话。按 Win+R，输入 %userprofile%\\.codex 打开配置目录；目录不存在时请先创建。'
+          '执行下方 PowerShell 命令，再从同一窗口启动 Codex。默认配置目录为 %USERPROFILE%\\.codex。'
       },
       cliTabs: {
         workBuddy: 'WorkBuddy',
@@ -310,20 +311,20 @@ export default {
         description: '通过当前 DeepSeek 分组配置 Claude Code、Codex 或 OpenCode。',
         codexDescription: '使用 API Key 配置 Codex，并通过当前 DeepSeek 分组发送请求。',
         codexConfigTomlHint: '保存 config.toml 后重启 Codex，客户端会加载远程目录。使用本地文件模式时，还需下载目录并保存到配置中的路径。',
-        codexNote: '启动 Codex 前先导出 SUB2API_API_KEY。下载的目录只包含模型元数据，不包含 API Key。'
+        codexNote: '启动 Codex 前先导出 LINX2_API_KEY。下载的目录只包含模型元数据，不包含 API Key。'
       },
       routedCodex: {
         description: '使用当前路由分组的完整模型目录配置 Codex。',
         configTomlHint: '保存 config.toml 后重启 Codex，客户端会加载远程目录。使用本地文件模式时，还需下载目录并保存到配置中的路径。',
-        note: '启动 Codex 前先导出 SUB2API_API_KEY。下载的目录只包含模型元数据，不包含 API Key。'
+        note: '设置 LINX2_API_KEY 后，从同一终端启动 Codex。模型目录只包含模型元数据。'
       },
       codexModelCatalog: {
         mode: '目录来源',
         remote: '远程目录（Codex 0.156.0+）',
-        local: '本地文件（默认）',
+        local: '本地文件（可选）',
         oversized: '完整目录超过远程加载的 1 MiB 限制，已改为本地文件。请下载目录并保存到配置中的路径。',
         title: 'Codex 模型目录',
-        description: '默认使用本地文件，请在下方获取目录并保存到配置中的路径。也可选择远程模式，由 Codex 使用配置中的认证信息加载并刷新目录。',
+        description: '基础配置可以直接使用。若需要本地目录，请先获取并下载，将文件移到所示路径，再复制更新后的 config.toml。远程模式使用 LINX2_API_KEY 加载目录。',
         fetch: '获取目录',
         retry: '重试',
         download: '下载目录',
@@ -334,7 +335,10 @@ export default {
         description: '将以下配置写入 OpenCode 配置文件，使用当前支持的 Claude 或 OpenAI 模型通过此 API 密钥访问网关。',
         title: 'OpenCode 配置示例',
         subtitle: 'opencode.json',
-        hint: '配置文件路径：~/.config/opencode/opencode.json（或 opencode.jsonc），不存在需手动创建。可使用默认 provider（openai/anthropic/google）或自定义 provider_id。API Key 支持直接配置或通过客户端 /connect 命令配置。示例仅供参考，模型与选项可按需调整。'
+        hint: '将配置合并到 ~/.config/opencode/opencode.json（macOS/Linux）或 %USERPROFILE%\\.config\\opencode\\opencode.json（Windows）。密钥请勿写入项目文件。',
+        modelsLoading: '正在获取此 API 密钥可用的模型…',
+        modelsEmpty: '此 API 密钥当前没有兼容的可用模型。',
+        modelsError: '无法获取此 API 密钥的模型列表。'
       }
     },
     customKeyLabel: '自定义密钥',
@@ -358,6 +362,8 @@ export default {
       description: '请选择您要导入到 CC-Switch 的客户端类型：',
       claudeCode: 'Claude Code',
       claudeCodeDesc: '导入为 Claude Code 配置',
+      codex: 'Codex',
+      codexDesc: '导入为 Codex 配置',
       geminiCli: 'Gemini CLI',
       geminiCliDesc: '导入为 Gemini CLI 配置'
     },

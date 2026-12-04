@@ -10,6 +10,7 @@ const { appState, authState, fetchPublicSettingsMock, checkAuthMock, getPublicMo
       site_logo?: string
       site_subtitle?: string
       doc_url?: string
+      api_base_url?: string
       home_content?: string
       announcement_banners?: Array<{ id: string; text_zh: string; text_en: string }>
       announcement_banner_interval_ms?: number
@@ -434,6 +435,19 @@ describe('HomeView landing page', () => {
     expect(wrapper.text()).toContain('一个网关密钥，接入 Claude 与 OpenAI 模型。')
   })
 
+  it.each([
+    [' https://api.example.test/gateway/v1/// ', 'https://api.example.test/gateway'],
+    [' ', window.location.origin],
+  ])('shows client-specific bases for public API URL %j', async (apiBaseUrl, gatewayRoot) => {
+    appState.cachedPublicSettings = { api_base_url: apiBaseUrl }
+    const wrapper = mountHome()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(
+      `ANTHROPIC_BASE_URL=${gatewayRoot}\nANTHROPIC_AUTH_TOKEN={LINX2_AI_API}\nOPENAI_BASE_URL=${gatewayRoot}/v1\n`,
+    )
+  })
+
   it('renders the LINX2.AI gateway landing shell with subscription plans by default', async () => {
     appState.cachedPublicSettings = {
       site_name: 'Fuse API',
@@ -455,11 +469,11 @@ describe('HomeView landing page', () => {
     expect(text).toContain('OpenAI Responses')
     expect(text).toContain('OpenAI Chat Completions')
     expect(text).toContain('OpenAI Images')
-    expect(text).toContain('ANTHROPIC_API_KEY')
+    expect(text).toContain('ANTHROPIC_AUTH_TOKEN')
     expect(text).toContain('OPENAI_API_KEY')
     expect(text).toContain('{LINX2_AI_API}')
     expect(text).toContain('<5s')
-    expect(text).not.toContain('ANTHROPIC_AUTH_TOKEN')
+    expect(text).not.toContain('ANTHROPIC_API_KEY')
     expect(text).not.toMatch(/(^|\s)API_KEY=lx2_/)
     expect(text).not.toContain('订阅转 API')
     expect(text).not.toContain('Subscription to API')

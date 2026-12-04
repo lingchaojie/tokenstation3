@@ -251,6 +251,7 @@ func loadCodexGroupCatalogAccounts(ctx context.Context, repo AccountRepository, 
 		&groupID,
 		[]string{
 			PlatformAnthropic,
+			PlatformKiro,
 			PlatformOpenAI,
 			PlatformGemini,
 			PlatformAntigravity,

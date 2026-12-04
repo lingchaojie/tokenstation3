@@ -4,6 +4,7 @@ import {
   buildCodexModelsManifestUrl,
   fetchCodexModelsManifest
 } from '../codex'
+import { codexModel } from './fixtures/codexModel'
 
 describe('Codex models API', () => {
   afterEach(() => {
@@ -12,7 +13,7 @@ describe('Codex models API', () => {
 
   it('builds the authenticated Codex manifest endpoint from the public API base', () => {
     expect(buildCodexModelsManifestUrl('https://example.com/api/v1/')).toBe(
-      'https://example.com/api/v1/models?client_version=0.158.0'
+      'https://example.com/api/v1/models?client_version=0.174.0'
     )
   })
 
@@ -27,8 +28,7 @@ describe('Codex models API', () => {
   it('fetches a manifest with the current API key without adding it to the catalog', async () => {
     const manifest = {
       models: [
-        {
-          slug: 'grok-4.6',
+        codexModel('grok-4.6', {
           default_reasoning_level: 'high',
           supported_reasoning_levels: [
             { effort: 'low', description: 'Fast responses' },
@@ -36,9 +36,8 @@ describe('Codex models API', () => {
           ],
           input_modalities: ['text', 'image'],
           model_messages: { instructions_template: 'Use the routed model.' }
-        },
-        {
-          slug: 'deepseek-v4-pro',
+        }),
+        codexModel('deepseek-v4-pro', {
           default_reasoning_level: 'high',
           supported_reasoning_levels: [
             { effort: 'low', description: 'Fast responses' },
@@ -46,7 +45,7 @@ describe('Codex models API', () => {
           ],
           input_modalities: ['text'],
           model_messages: { instructions_template: 'Use the routed model.' }
-        }
+        })
       ]
     }
     const fetchMock = vi.fn().mockResolvedValue({
@@ -59,7 +58,7 @@ describe('Codex models API', () => {
     const result = await fetchCodexModelsManifest('https://example.com/v1', 'sk-user-test')
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://example.com/v1/models?client_version=0.158.0',
+      'https://example.com/v1/models?client_version=0.174.0',
       expect.objectContaining({
         headers: {
           Accept: 'application/json',
@@ -87,8 +86,27 @@ describe('Codex models API', () => {
       .rejects.toThrow('valid manifest')
   })
 
+  it('rejects a slug-only model list that Codex cannot load', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => '{"models":[{"slug":"claude-sonnet-4-6"}]}'
+    }))
+    await expect(fetchCodexModelsManifest('https://example.com', 'sk-test'))
+      .rejects.toThrow('valid manifest')
+  })
+
+  it('rejects a descriptor without either supported instructions field', async () => {
+    const { base_instructions: _, ...incomplete } = codexModel('gpt-6.1-sol')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({ models: [incomplete] })
+    }))
+    await expect(fetchCodexModelsManifest('https://example.com', 'sk-test'))
+      .rejects.toThrow('valid manifest')
+  })
+
   it('measures UTF-8 response bytes before formatting the downloadable catalog', async () => {
-    const text = '{"models":[{"slug":"test","description":"模型"}]}'
+    const text = JSON.stringify({ models: [codexModel('test', { description: '模型' })] })
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, text: async () => text }))
 
     const result = await fetchCodexModelsManifest('https://example.com', 'sk-test')

@@ -7,7 +7,8 @@ const CLAUDE_SETTINGS = `{
     "ANTHROPIC_BASE_URL": "https://gateway.example.com",
     "ANTHROPIC_AUTH_TOKEN": "sk-test",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-    "CLAUDE_CODE_ATTRIBUTION_HEADER": "0"
+    "CLAUDE_CODE_ATTRIBUTION_HEADER": "0",
+    "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1"
   }
 }`
 
@@ -16,14 +17,12 @@ model = "gpt-6.1-sol"
 review_model = "gpt-6.1-sol"
 web_search = "live"
 model_reasoning_effort = "xhigh"
-disable_response_storage = true
-network_access = "enabled"
-windows_wsl_setup_acknowledged = true
 
 [model_providers.linx2ai]
 name = "linx2ai"
 base_url = "https://gateway.example.com"
 wire_api = "responses"
+env_key = "LINX2_API_KEY"
 requires_openai_auth = false
 http_headers = { "x-openai-actor-authorization" = "local-image-extension" }
 
@@ -43,6 +42,32 @@ function input(overrides: Partial<ClientConfigInput> = {}): ClientConfigInput {
 }
 
 describe('buildClientConfigFiles', () => {
+  it('generates a single native OpenCode V2 config from the selected Key model catalog', () => {
+    const files = buildClientConfigFiles(input({
+      client: 'opencode',
+      openCodeModels: [{ id: 'claude-sonnet-4-6' }, { id: 'gpt-6.1-sol' }]
+    }))
+    expect(files).toHaveLength(1)
+    const config = JSON.parse(files[0]!.content)
+    expect(config.model).toBe('linx-claude/claude-sonnet-4-6')
+    expect(Object.keys(config.providers['linx-claude'].models)).toEqual(['claude-sonnet-4-6'])
+    expect(Object.keys(config.providers['linx-openai'].models)).toEqual(['gpt-6.1-sol'])
+    expect(config.providers['linx-openai'].settings.baseURL).toBe('https://gateway.example.com/v1')
+    expect(files[0]!.content).not.toContain('claude-fable-5')
+  })
+
+  it('binds the Codex remote catalog and inference to the gateway environment variable', () => {
+    const [config, shell] = buildClientConfigFiles(input({
+      client: 'codex',
+      codexModelCatalogUrl: 'https://gateway.example.com/v1/models'
+    }))
+    expect(config?.content).toContain('env_key = "LINX2_API_KEY"')
+    expect(config?.content).not.toContain('sk-test')
+    expect(config?.content).not.toContain('network_access = "enabled"')
+    expect(config?.content).not.toContain('disable_response_storage')
+    expect(shell?.content).toContain("export LINX2_API_KEY='sk-test'")
+  })
+
   it.each(['macos', 'linux'] as const)(
     'builds the current Claude Code files for %s',
     (os) => {
@@ -52,12 +77,13 @@ describe('buildClientConfigFiles', () => {
           content: `export ANTHROPIC_BASE_URL="https://gateway.example.com"
 export ANTHROPIC_AUTH_TOKEN="sk-test"
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-export CLAUDE_CODE_ATTRIBUTION_HEADER=0`
+export CLAUDE_CODE_ATTRIBUTION_HEADER=0
+export CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`
         },
         {
           path: '~/.claude/settings.json',
           content: CLAUDE_SETTINGS,
-          hint: 'VSCode Claude Code'
+          hintKey: 'keys.useKeyModal.claudeSettingsHint'
         }
       ])
     }
@@ -70,12 +96,13 @@ export CLAUDE_CODE_ATTRIBUTION_HEADER=0`
         content: `$env:ANTHROPIC_BASE_URL="https://gateway.example.com"
 $env:ANTHROPIC_AUTH_TOKEN="sk-test"
 $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-$env:CLAUDE_CODE_ATTRIBUTION_HEADER=0`
+$env:CLAUDE_CODE_ATTRIBUTION_HEADER=0
+$env:CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`
       },
       {
         path: '%userprofile%\\.claude\\settings.json',
         content: CLAUDE_SETTINGS,
-        hint: 'VSCode Claude Code'
+        hintKey: 'keys.useKeyModal.claudeSettingsHint'
       }
     ])
   })
@@ -87,12 +114,13 @@ $env:CLAUDE_CODE_ATTRIBUTION_HEADER=0`
         content: `set ANTHROPIC_BASE_URL=https://gateway.example.com
 set ANTHROPIC_AUTH_TOKEN=sk-test
 set CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-set CLAUDE_CODE_ATTRIBUTION_HEADER=0`
+set CLAUDE_CODE_ATTRIBUTION_HEADER=0
+set CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`
       },
       {
         path: '%userprofile%\\.claude\\settings.json',
         content: CLAUDE_SETTINGS,
-        hint: 'VSCode Claude Code'
+        hintKey: 'keys.useKeyModal.claudeSettingsHint'
       }
     ])
   })
@@ -107,10 +135,9 @@ set CLAUDE_CODE_ATTRIBUTION_HEADER=0`
           hintKey: 'keys.useKeyModal.openai.configTomlHint'
         },
         {
-          path: '~/.codex/auth.json',
-          content: `{
-  "OPENAI_API_KEY": "sk-test"
-}`
+          path: 'Terminal',
+          content: "export LINX2_API_KEY='sk-test'",
+          hintKey: 'keys.useKeyModal.openai.environmentHint'
         }
       ])
     }
@@ -124,22 +151,21 @@ set CLAUDE_CODE_ATTRIBUTION_HEADER=0`
         hintKey: 'keys.useKeyModal.openai.configTomlHint'
       },
       {
-        path: '%userprofile%\\.codex/auth.json',
-        content: `{
-  "OPENAI_API_KEY": "sk-test"
-}`
+        path: 'PowerShell',
+        content: "$env:LINX2_API_KEY = 'sk-test'",
+        hintKey: 'keys.useKeyModal.openai.environmentHint'
       }
     ])
   })
 
-  it('normalizes a trailing /v1/ to the bare gateway root for every generated client', () => {
+  it('normalizes the base path for each client protocol', () => {
     const claudeFiles = buildClientConfigFiles(input())
     const codexFiles = buildClientConfigFiles(input({ client: 'codex' }))
-    const openCodeFiles = buildClientConfigFiles(input({ client: 'opencode' }))
     const ccSwitchFiles = buildClientConfigFiles(input({ client: 'cc_switch' }))
-
-    expect([...claudeFiles, ...codexFiles, ...openCodeFiles, ...ccSwitchFiles]
+    expect([...claudeFiles, ...codexFiles, ...ccSwitchFiles]
       .every((file) => !file.content.includes('https://gateway.example.com/v1'))).toBe(true)
+    const [openCodeFile] = buildClientConfigFiles(input({ client: 'opencode', openCodeModels: [{ id: 'gpt-6.1-sol' }] }))
+    expect(JSON.parse(openCodeFile!.content).providers['linx-openai'].settings.baseURL).toBe('https://gateway.example.com/v1')
   })
 
   it('keeps the Claude key only in its required shell and settings values', () => {
@@ -151,12 +177,13 @@ set CLAUDE_CODE_ATTRIBUTION_HEADER=0`
     expect(files.map((file) => file.path).join('\n')).not.toContain('sk-test')
   })
 
-  it('keeps the Codex key only in auth.json', () => {
-    const [config, auth] = buildClientConfigFiles(input({ client: 'codex' }))
-
-    expect(config?.content).not.toContain('sk-test')
-    expect(config?.content).not.toContain('env_key')
-    expect(JSON.parse(auth?.content ?? '')).toEqual({ OPENAI_API_KEY: 'sk-test' })
+  it('keeps the Codex key in the shell command and out of config.toml', () => {
+    for (const codexAuthMode of ['api-key', 'legacy'] as const) {
+      const [config, shell] = buildClientConfigFiles(input({ client: 'codex', codexAuthMode }))
+      expect(config?.content).not.toContain('sk-test')
+      expect(config?.content).toContain('env_key = "LINX2_API_KEY"')
+      expect(shell?.content).toBe("export LINX2_API_KEY='sk-test'")
+    }
   })
 
   it.each([
@@ -167,46 +194,39 @@ set CLAUDE_CODE_ATTRIBUTION_HEADER=0`
     const [file] = buildClientConfigFiles(input({
       client: 'opencode',
       os,
-      platform: 'openai'
+      platform: 'openai',
+      openCodeModels: [{ id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol' }]
     }))
 
     expect(file?.path).toBe(expectedPath)
     expect(file?.hintKey).toBe('keys.useKeyModal.opencode.hint')
     const parsed = JSON.parse(file?.content ?? '')
     expect(parsed.$schema).toBe('https://opencode.ai/config.json')
-    expect(parsed.model).toBe('openai/gpt-6.1-sol')
-    expect(parsed.provider.openai.models).toEqual({ 'gpt-6.1-sol': { name: 'GPT-6.1 Sol' } })
-    expect(parsed.provider.openai.options).toEqual({
-      baseURL: 'https://gateway.example.com',
+    expect(parsed.model).toBe('linx-openai/gpt-6.1-sol')
+    expect(parsed.agents.title.model).toBe('linx-openai/gpt-6.1-sol')
+    expect(parsed.providers['linx-openai'].models).toEqual({
+      'gpt-6.1-sol': { name: 'GPT-6.1 Sol', capabilities: { tools: true, input: ['text'] } }
+    })
+    expect(parsed.providers['linx-openai'].settings).toEqual({
+      baseURL: 'https://gateway.example.com/v1',
       apiKey: 'sk-test'
     })
   })
 
-  it('builds both OpenCode alternatives for a unified key', () => {
-    const files = buildClientConfigFiles(input({ client: 'opencode' }))
-
-    expect(files).toHaveLength(2)
-    expect(files.map((file) => file.path)).toEqual([
-      '~/.config/opencode/opencode.json (Claude)',
-      '~/.config/opencode/opencode.json (OpenAI)'
-    ])
-    expect(JSON.parse(files[0]?.content ?? '').provider.anthropic.options).toEqual({
-      baseURL: 'https://gateway.example.com',
-      apiKey: 'sk-test'
-    })
-    const openAI = JSON.parse(files[1]?.content ?? '')
-    expect(openAI.model).toBe('openai/gpt-6.1-sol')
-    expect(openAI.provider.openai.options).toEqual({
-      baseURL: 'https://gateway.example.com',
-      apiKey: 'sk-test'
-    })
+  it('does not generate an OpenCode default before a compatible model is available', () => {
+    expect(buildClientConfigFiles(input({ client: 'opencode' }))).toEqual([])
+    expect(buildClientConfigFiles(input({ client: 'opencode', openCodeModels: [] }))).toEqual([])
   })
 
-  it('keeps the legacy OpenCode model for another gateway platform', () => {
-    const [file] = buildClientConfigFiles(input({ client: 'opencode', platform: 'deepseek' }))
+  it('uses the first routed model when the preferred default is unavailable', () => {
+    const [file] = buildClientConfigFiles(input({
+      client: 'opencode',
+      platform: 'deepseek',
+      openCodeModels: [{ id: 'deepseek-v4-pro' }]
+    }))
     const parsed = JSON.parse(file?.content ?? '')
-    expect(parsed.model).toBe('openai/gpt-5.5')
-    expect(parsed.provider.openai.models).toEqual({ 'gpt-5.5': { name: 'GPT-5.5' } })
+    expect(parsed.model).toBe('linx-openai/deepseek-v4-pro')
+    expect(Object.keys(parsed.providers['linx-openai'].models)).toEqual(['deepseek-v4-pro'])
   })
 
   it('builds copyable CC Switch fields for a unified key', () => {
@@ -234,14 +254,15 @@ Wire API: responses`,
     ])
   })
 
-  it('uses the Antigravity root for the Anthropic OpenCode provider', () => {
+  it('keeps the Anthropic protocol for alternate model IDs on a fixed Anthropic key', () => {
     const [file] = buildClientConfigFiles(input({
       client: 'opencode',
-      platform: 'antigravity'
+      platform: 'anthropic',
+      openCodeModels: [{ id: 'custom-model' }]
     }))
-
     const parsed = JSON.parse(file?.content ?? '')
-    expect(parsed.provider.anthropic.options.baseURL).toBe('https://gateway.example.com/antigravity')
+    expect(parsed.model).toBe('linx-claude/custom-model')
+    expect(parsed.providers['linx-openai']).toBeUndefined()
   })
 
   it('builds only the compatible CC Switch target for typed keys', () => {

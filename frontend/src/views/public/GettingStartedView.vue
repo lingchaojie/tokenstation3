@@ -152,32 +152,33 @@
       </div>
 
       <div v-else-if="activeStep === 'install'" class="space-y-5">
-        <p class="text-sm leading-6 text-gray-600 dark:text-linear-ink-subtle">
-          {{ t('gettingStarted.installation.explanation') }}
-        </p>
-        <a
-          v-if="selectedVariant.desktopDownloadUrl"
-          data-testid="guide-desktop-download"
-          :href="selectedVariant.desktopDownloadUrl"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-500 px-4 py-2.5 text-sm font-medium text-white outline-none transition-colors hover:bg-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/50 focus-visible:ring-offset-2 motion-reduce:transition-none dark:focus-visible:ring-offset-linear-canvas"
-        >
-          {{ t('gettingStarted.installation.downloadDesktop') }}
-          <Icon name="externalLink" size="sm" aria-hidden="true" />
-        </a>
-        <p
-          v-if="selectedVariant.desktopDownloadUrl && selectedVariant.installCommand"
-          data-testid="guide-cli-fallback"
-          class="text-sm font-medium text-gray-700 dark:text-linear-ink-subtle"
-        >
-          {{ t('gettingStarted.installation.cliFallback') }}
+        <p v-if="selectedVariant.installCommand" class="text-sm leading-6 text-gray-600 dark:text-linear-ink-subtle">
+          {{ t(selectedVariant.installRequiresNode ? 'gettingStarted.installation.npmRequired' : 'gettingStarted.installation.explanation') }}
         </p>
         <GuideCommandBlock
           v-if="selectedVariant.installCommand"
           :command="selectedVariant.installCommand"
         />
-        <details class="rounded-xl border border-gray-200 bg-gray-50 p-4 dark:border-linear-hairline dark:bg-linear-canvas">
+        <div v-if="selectedVariant.cliFallbackCommand" class="space-y-2">
+          <p data-testid="guide-cli-fallback" class="text-sm text-gray-600 dark:text-linear-ink-subtle">
+            {{ t('gettingStarted.installation.cliFallback') }}
+          </p>
+          <GuideCommandBlock :command="selectedVariant.cliFallbackCommand" />
+        </div>
+        <a
+          v-if="selectedVariant.migrationGuideUrl"
+          :href="selectedVariant.migrationGuideUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="guide-migration"
+          class="text-sm font-medium text-primary-600 hover:underline dark:text-primary-300"
+        >
+          {{ t('gettingStarted.installation.migrateOpenCode') }}
+        </a>
+        <details
+          v-if="selectedVariant.verifyCommand"
+          class="rounded-xl border border-gray-200 bg-gray-50 p-4 dark:border-linear-hairline dark:bg-linear-canvas"
+        >
           <summary class="cursor-pointer rounded-md text-sm font-semibold text-gray-950 outline-none focus-visible:ring-2 focus-visible:ring-primary-500/50 focus-visible:ring-offset-2 dark:text-linear-ink dark:focus-visible:ring-offset-linear-canvas">
             {{ t('gettingStarted.installation.expectedResult') }}
           </summary>
@@ -185,6 +186,35 @@
             {{ t('gettingStarted.installation.restartShell') }}
           </p>
         </details>
+        <div v-if="selectedVariant.desktopDownloadUrl" class="space-y-2">
+          <a
+            data-testid="guide-desktop-download"
+            :href="selectedVariant.desktopDownloadUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-500 px-4 py-2.5 text-sm font-medium text-white outline-none transition-colors hover:bg-primary-400 focus-visible:ring-2 focus-visible:ring-primary-500/50 focus-visible:ring-offset-2 motion-reduce:transition-none dark:focus-visible:ring-offset-linear-canvas"
+          >
+            {{ t('gettingStarted.installation.downloadDesktop') }}
+            <Icon name="externalLink" size="sm" aria-hidden="true" />
+          </a>
+          <p
+            v-if="selectedVariant.launchCommand"
+            data-testid="guide-desktop-cli-note"
+            class="text-sm leading-6 text-gray-600 dark:text-linear-ink-subtle"
+          >
+            {{ t('gettingStarted.installation.desktopCLI') }}
+          </p>
+          <a
+            v-if="selectedVariant.desktopGatewayUrl"
+            :href="selectedVariant.desktopGatewayUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="guide-desktop-gateway"
+            class="text-sm font-medium text-primary-600 hover:underline dark:text-primary-300"
+          >
+            {{ t('gettingStarted.installation.desktopGateway') }}
+          </a>
+        </div>
         <a
           :href="selectedVariant.officialSourceUrl"
           target="_blank"
@@ -209,6 +239,14 @@
         <p class="rounded-xl border border-amber-400/30 bg-amber-500/10 p-4 text-sm leading-6 text-gray-700 dark:text-linear-ink-subtle">
           {{ t('gettingStarted.configuration.mergeWarning') }}
         </p>
+        <div v-if="needsOpenCodeCatalog && generatedFiles.length === 0" class="flex items-center gap-3 text-sm text-gray-600 dark:text-linear-ink-subtle">
+          <p role="status">
+            {{ t(`keys.useKeyModal.opencode.models${openCodeCatalogStatus === 'error' ? 'Error' : openCodeCatalogStatus === 'ready' ? 'Empty' : 'Loading'}`) }}
+          </p>
+          <button v-if="openCodeCatalogStatus !== 'loading'" type="button" class="btn btn-secondary btn-sm" @click="retryOpenCodeCatalog">
+            {{ t('keys.useKeyModal.codexModelCatalog.retry') }}
+          </button>
+        </div>
         <article
           v-for="file in generatedFiles"
           :key="file.path"
@@ -291,6 +329,9 @@ import GuideCommandBlock from '@/components/getting-started/GuideCommandBlock.vu
 import GuideApiKeyStep from '@/components/getting-started/GuideApiKeyStep.vue'
 import GuideTroubleshooting from '@/components/getting-started/GuideTroubleshooting.vue'
 import { buildClientConfigFiles } from '@/components/keys/clientConfigFiles'
+import { usesOpenCodeGatewayCatalog } from '@/api/openCodeCatalog'
+import { useOpenCodeCatalog } from '@/composables/useOpenCodeCatalog'
+import { gatewayRoot } from '@/utils/gatewayBaseUrl'
 import {
   GUIDE_CLIENT_IDS,
   GUIDE_OS_IDS,
@@ -330,12 +371,14 @@ const selectedVariant = computed(() => {
   }
   return variant
 })
-const taskEightBlocked = computed(
-  () =>
-    (activeStep.value === 'api_key' || activeStep.value === 'configure') &&
-    selectedKey.value === null
-)
-const displayBaseUrl = computed(() => appStore.apiBaseUrl || window.location.origin)
+const displayBaseUrl = computed(() => gatewayRoot(appStore.apiBaseUrl?.trim() || window.location.origin))
+const needsOpenCodeCatalog = computed(() => activeStep.value === 'configure' &&
+  guideStore.progress.client === 'opencode' && selectedKey.value !== null &&
+  usesOpenCodeGatewayCatalog(resolveConfigPlatform(selectedKey.value)))
+const { status: openCodeCatalogStatus, models: openCodeModels, retry: retryOpenCodeCatalog } =
+  useOpenCodeCatalog(() => needsOpenCodeCatalog.value && selectedKey.value
+    ? { baseUrl: displayBaseUrl.value, apiKey: selectedKey.value.key }
+    : null)
 const generatedFiles = computed(() => {
   if (!selectedKey.value) return []
   return buildClientConfigFiles({
@@ -343,10 +386,15 @@ const generatedFiles = computed(() => {
     os: guideStore.progress.os,
     platform: resolveConfigPlatform(selectedKey.value),
     apiKey: selectedKey.value.key,
-    baseUrl: appStore.apiBaseUrl || window.location.origin,
-    allowMessagesDispatch: selectedKey.value.group?.allow_messages_dispatch ?? false
+    baseUrl: displayBaseUrl.value,
+    allowMessagesDispatch: selectedKey.value.group?.allow_messages_dispatch ?? false,
+    openCodeModels: openCodeModels.value
   })
 })
+const taskEightBlocked = computed(() =>
+  ((activeStep.value === 'api_key' || activeStep.value === 'configure') && selectedKey.value === null) ||
+  (needsOpenCodeCatalog.value && generatedFiles.value.length === 0)
+)
 const completionDestinations = computed(() => [
   {
     path: authStore.isAdmin ? '/admin/my-account/dashboard' : '/dashboard',
