@@ -4,10 +4,12 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	kiropkg "github.com/Wei-Shaw/sub2api/internal/pkg/kiro"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -354,6 +356,68 @@ func TestBuildKiroPayloadForAccountPreservesThinkingAliasAfterMapping(t *testing
 	require.NotContains(t, systemContent, "<thinking_effort>")
 	require.Equal(t, "adaptive", gjson.GetBytes(payload, "additionalModelRequestFields.thinking.type").String())
 	require.Equal(t, "high", gjson.GetBytes(payload, "additionalModelRequestFields.output_config.effort").String())
+}
+
+func TestBuildKiroPayloadForAccountPrefersExplicitThinkingToLegacyHints(t *testing.T) {
+	account := &Account{ID: 8, Platform: PlatformKiro, Type: AccountTypeOAuth}
+	headers := http.Header{"Anthropic-Beta": []string{"interleaved-thinking-2025-05-14"}}
+	for _, tc := range []struct {
+		name, model, directive, wantEffort string
+	}{
+		{"canonical", "claude-opus-5-5", `"thinking":{"type":"adaptive"},"output_config":{"effort":"low"}`, "low"},
+		{"alias", "claude-opus-5-5-thinking", `"thinking":{"type":"adaptive"},"output_config":{"effort":"low"}`, "low"},
+		{"effort alone", "claude-opus-5-5-thinking", `"output_config":{"effort":"medium"}`, "medium"},
+		{"disabled with beta", "claude-opus-5-5", `"thinking":{"type":"disabled"}`, ""},
+		{"disabled with alias and effort", "claude-opus-5-5-thinking", `"thinking":{"type":"disabled"},"output_config":{"effort":"high"}`, ""},
+		{"explicit mode without Kiro translation", "claude-opus-5-5-thinking", `"thinking":{"type":"between_tools"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"model":"claude-opus-5.5","messages":[{"role":"user","content":"hello"}],` + tc.directive + `}`)
+			result, err := (&GatewayService{}).buildKiroPayloadForAccount(
+				context.Background(), account, nil, body, "claude-opus-5.5", "kiro-access-token", tc.model, headers,
+			)
+			require.NoError(t, err)
+			require.Equal(t, "claude-opus-5.5", gjson.GetBytes(result.Payload, "conversationState.currentMessage.userInputMessage.modelId").String())
+			fields := gjson.GetBytes(result.Payload, "additionalModelRequestFields")
+			if tc.wantEffort == "" {
+				require.False(t, fields.Exists())
+				require.NotContains(t, string(result.Payload), "<thinking_mode>")
+				require.True(t, result.Context.ThinkingEnabled, "Opus still needs implicit tag parsing")
+			} else {
+				require.Equal(t, "adaptive", fields.Get("thinking.type").String())
+				require.Equal(t, tc.wantEffort, fields.Get("output_config.effort").String())
+			}
+		})
+	}
+}
+
+func TestBuildKiroPayloadForAccountWithResponsesThinking(t *testing.T) {
+	account := &Account{ID: 8, Platform: PlatformKiro, Type: AccountTypeOAuth}
+	for _, tc := range []struct {
+		name, model, alias, effort, wantEffort string
+	}{
+		{"older Claude with OpenAI-only effort", "claude-opus-4.8", "claude-opus-4-8", "none", "medium"},
+		{"legacy alias without client effort", "claude-opus-5.5", "claude-opus-5-5-thinking", "", "high"},
+		{"legacy alias with client effort", "claude-opus-5.5", "claude-opus-5-5-thinking", "low", "low"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &apicompat.ResponsesRequest{Model: tc.model, Input: json.RawMessage(`"hello"`)}
+			if tc.effort != "" {
+				req.Reasoning = &apicompat.ResponsesReasoning{Effort: tc.effort}
+			}
+			translated, err := apicompat.ResponsesToAnthropicRequestWithOptions(req, apicompat.ResponsesToAnthropicOptions{
+				OmitDefaultThinking: strings.HasSuffix(tc.alias, "-thinking"),
+			})
+			require.NoError(t, err)
+			body, err := json.Marshal(translated)
+			require.NoError(t, err)
+			result, err := (&GatewayService{}).buildKiroPayloadForAccount(
+				context.Background(), account, nil, body, tc.model, "kiro-access-token", tc.alias, nil,
+			)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantEffort, gjson.GetBytes(result.Payload, "additionalModelRequestFields.output_config.effort").String())
+		})
+	}
 }
 
 func TestBuildKiroPayloadForAccountMapsOpus47ToDottedModelID(t *testing.T) {

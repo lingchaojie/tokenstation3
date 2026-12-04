@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"unsafe"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
@@ -1744,29 +1746,57 @@ func (s *GatewayService) getOAuthToken(ctx context.Context, account *Account) (s
 	return accessToken, "oauth", nil
 }
 
-// GetAvailableModels returns the list of models available for a group
-// It aggregates model_mapping keys from all schedulable accounts in the group
-
-// mixedListingAccountAllowed mirrors the mixed-scheduling rule in
-// GeminiMessagesCompatService.listSchedulableAccountsOnce: a gemini group may be
-// served by antigravity accounts, so model listing must consider them too.
 func mixedListingAccountAllowed(groupPlatform string, account *Account) bool {
-	return groupPlatform == PlatformGemini && account.IsMixedSchedulingEnabled()
+	return (groupPlatform == PlatformGemini || (groupPlatform == PlatformAnthropic && account.Platform == PlatformKiro)) &&
+		accountEligibleForMixedPlatform(account, groupPlatform)
 }
 
-// mixedListingModelAllowed limits what a mixed-scheduling account may advertise
-// on the group's platform: only gemini-* wire IDs are meaningful on a gemini group.
 func mixedListingModelAllowed(groupPlatform, model string) bool {
 	return groupPlatform == PlatformGemini && isAntigravityGeminiModel(model)
 }
 
+// AvailableModelList holds the public models and whether mixed Kiro scheduling
+// requires the Anthropic group to use this list without adding static defaults.
+type AvailableModelList struct {
+	IDs                 []string
+	HasMixedKiro        bool
+	kiroPatterns        []string
+	nativeClaudeAliases []string
+}
+
+// SupportsAdditionalModelID checks concrete custom selections backed by a
+// native Claude alias or a Kiro routing pattern in a mixed group.
+func (l AvailableModelList) SupportsAdditionalModelID(model string) bool {
+	if !l.HasMixedKiro {
+		return false
+	}
+	if slices.Contains(l.nativeClaudeAliases, model) {
+		return true
+	}
+	if len(l.kiroPatterns) == 0 || !isMixedKiroPublicModelID(model) {
+		return false
+	}
+	for _, pattern := range l.kiroPatterns {
+		if matchWildcard(pattern, model) {
+			return true
+		}
+	}
+	return false
+}
+
+// GetAvailableModels aggregates the visible model_mapping keys of schedulable accounts.
 func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64, platform string) []string {
+	return s.GetAvailableModelList(ctx, groupID, platform).IDs
+}
+
+func (s *GatewayService) GetAvailableModelList(ctx context.Context, groupID *int64, platform string) AvailableModelList {
 	cacheKey := modelsListCacheKey(groupID, platform)
 	if s.modelsListCache != nil {
 		if cached, found := s.modelsListCache.Get(cacheKey); found {
-			if models, ok := cached.([]string); ok {
+			if listing, ok := cached.(AvailableModelList); ok {
 				modelsListCacheHitTotal.Add(1)
-				return cloneStringSlice(models)
+				listing.IDs = slices.Clone(listing.IDs)
+				return listing
 			}
 		}
 	}
@@ -1781,18 +1811,20 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 		accounts, err = s.accountRepo.ListSchedulable(ctx)
 	}
 
-	if err != nil || len(accounts) == 0 {
-		return nil
+	if err != nil || (len(accounts) == 0 && (groupID == nil || platform != PlatformAnthropic)) {
+		return AvailableModelList{}
 	}
 
-	// Filter by platform if specified. Mixed scheduling (a gemini group routing
-	// to antigravity accounts) is honoured here as well, so the advertised list
-	// stays in sync with what the request path can actually serve.
+	// Filter by platform and the mixed accounts that can serve it.
+	var mixedAntigravity []*Account
 	if platform != "" {
 		filtered := make([]Account, 0)
-		for _, acc := range accounts {
-			if acc.Platform == platform || mixedListingAccountAllowed(platform, &acc) {
-				filtered = append(filtered, acc)
+		for i := range accounts {
+			acc := &accounts[i]
+			if acc.Platform == platform || mixedListingAccountAllowed(platform, acc) {
+				filtered = append(filtered, *acc)
+			} else if platform == PlatformAnthropic && acc.IsMixedSchedulingEnabled() {
+				mixedAntigravity = append(mixedAntigravity, acc)
 			}
 		}
 		accounts = filtered
@@ -1800,7 +1832,8 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 
 	// Collect unique models from all accounts
 	modelSet := make(map[string]struct{})
-	hasAnyMapping := false
+	var listing AvailableModelList
+	var unrestrictedAnthropic bool
 
 	for _, acc := range accounts {
 		// Default passthrough accepts models independently of model_mapping, so a
@@ -1813,55 +1846,83 @@ func (s *GatewayService) GetAvailableModels(ctx context.Context, groupID *int64,
 		}
 
 		mapping := acc.GetModelMapping()
+		mixedKiro := platform == PlatformAnthropic && acc.Platform == PlatformKiro
+		listing.HasMixedKiro = listing.HasMixedKiro || mixedKiro
+		unrestrictedAnthropic = unrestrictedAnthropic || (acc.Platform == PlatformAnthropic && len(mapping) == 0)
 		for model := range mapping {
-			// Accounts pulled in through mixed scheduling only contribute the
-			// models that belong to the listing platform (e.g. an antigravity
-			// account's claude-* mappings must not surface on a gemini group).
-			if platform != "" && acc.Platform != platform && !mixedListingModelAllowed(platform, model) {
+			if mixedKiro && strings.HasSuffix(model, "*") {
+				listing.kiroPatterns = append(listing.kiroPatterns, model)
+			}
+			if platform == PlatformAnthropic && acc.Platform == PlatformAnthropic && acc.Type != AccountTypeAPIKey {
+				if alias := claude.DenormalizeModelID(model); alias != model {
+					listing.nativeClaudeAliases = append(listing.nativeClaudeAliases, alias)
+				}
+			}
+			if !modelVisibleOnGroupPlatform(platform, acc.Platform, model) {
 				continue
 			}
 			modelSet[model] = struct{}{}
-			hasAnyMapping = true
 		}
 	}
 
-	// If no account has model_mapping, return nil (use default)
-	if !hasAnyMapping && platform == PlatformOpenAI {
+	// A temporary cooldown must not cause a Kiro-backed group to publish the
+	// static Anthropic defaults. Check configured Kiro membership independently.
+	if groupID != nil && platform == PlatformAnthropic && !listing.HasMixedKiro && !unrestrictedAnthropic {
+		configured, err := s.accountRepo.ListModelAvailabilityCandidates(ctx, groupID, []string{PlatformKiro}, false)
+		if err != nil {
+			slog.WarnContext(ctx, "model_list_mixed_kiro_lookup_failed", "group_id", *groupID, "error", err)
+		}
+		for i := range configured {
+			if configured[i].IsKiroMixedSchedulingEnabled() {
+				listing.HasMixedKiro = true
+				break
+			}
+		}
+	}
+
+	if listing.HasMixedKiro {
+		for _, model := range claude.DefaultModelIDs() {
+			// Keep defaults backed by an actual non-Kiro account in this group.
+			if unrestrictedAnthropic || slices.ContainsFunc(mixedAntigravity, func(account *Account) bool {
+				return s.isModelSupportedByAccount(account, model)
+			}) {
+				modelSet[model] = struct{}{}
+			}
+			if unrestrictedAnthropic {
+				if alias := claude.DenormalizeModelID(model); alias != model {
+					listing.nativeClaudeAliases = append(listing.nativeClaudeAliases, alias)
+				}
+			}
+		}
+	}
+
+	if len(modelSet) == 0 && platform == PlatformOpenAI {
 		models := filterRetiredOpenAIModelIDs(accounts, openai.DefaultModelIDs())
 		if len(models) != len(openai.DefaultModels) {
-			return models
+			return AvailableModelList{IDs: models}
 		}
-	}
-	if !hasAnyMapping {
-		if s.modelsListCache != nil {
-			s.modelsListCache.Set(cacheKey, []string(nil), s.modelsListCacheTTL)
-			modelsListCacheStoreTotal.Add(1)
-		}
-		return nil
 	}
 
-	// Convert to slice
-	models := make([]string, 0, len(modelSet))
-	for model := range modelSet {
-		models = append(models, model)
-	}
-	sort.Strings(models)
-
-	if platform == PlatformOpenAI {
-		models = supplementUnmappedOpenAIModels(accounts, models)
-		models = filterRetiredOpenAIModelIDs(accounts, models)
-		// nil means "use defaults" to listing callers; an empty filtered catalog
-		// must remain authoritative instead of resurrecting retired defaults.
-		if len(models) == 0 {
-			return models
+	// Nil signals to callers that platform defaults are still applicable.
+	if len(modelSet) > 0 || listing.HasMixedKiro {
+		listing.IDs = make([]string, 0, len(modelSet))
+		for model := range modelSet {
+			listing.IDs = append(listing.IDs, model)
 		}
+		sort.Strings(listing.IDs)
+	}
+
+	if platform == PlatformOpenAI && listing.IDs != nil {
+		listing.IDs = supplementUnmappedOpenAIModels(accounts, listing.IDs)
+		listing.IDs = filterRetiredOpenAIModelIDs(accounts, listing.IDs)
 	}
 
 	if s.modelsListCache != nil {
-		s.modelsListCache.Set(cacheKey, cloneStringSlice(models), s.modelsListCacheTTL)
+		s.modelsListCache.Set(cacheKey, listing, s.modelsListCacheTTL)
 		modelsListCacheStoreTotal.Add(1)
+		listing.IDs = slices.Clone(listing.IDs)
 	}
-	return cloneStringSlice(models)
+	return listing
 }
 
 func (s *GatewayService) InvalidateAvailableModelsCache(groupID *int64, platform string) {

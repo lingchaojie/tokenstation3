@@ -197,7 +197,7 @@ func TestGatewayModels_UnifiedKeyReturnsConfiguredEmptyListWithoutFallback(t *te
 	require.Empty(t, got.Data)
 }
 
-func TestGatewayModels_UnifiedCodexManifestUsesSameCatalog(t *testing.T) {
+func TestGatewayModels_UnifiedCatalogFiltersByAccountAndCodexRoute(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	groups := []*service.Group{
@@ -206,31 +206,93 @@ func TestGatewayModels_UnifiedCodexManifestUsesSameCatalog(t *testing.T) {
 	}
 	h := newUnifiedGatewayModelsHandlerForTest(
 		&gatewayModelsAccountRepoStub{catalogByGroup: map[int64][]service.Account{
-			3: {{ID: 31, Platform: service.PlatformAnthropic, Credentials: map[string]any{
-				"model_mapping": map[string]any{"shared-model": "claude-upstream", "claude-public-4-6": "claude-upstream-4-6"},
-			}}},
-			6: {{ID: 61, Platform: service.PlatformOpenAI, Credentials: map[string]any{
-				"model_mapping": map[string]any{"shared-model": "gpt-upstream", "gpt-public-5-5": "gpt-upstream-5-5"},
+			3: {
+				{ID: 31, Platform: service.PlatformAnthropic, Credentials: map[string]any{
+					"model_mapping": map[string]any{"messages-only": "claude-upstream", "gpt-5.5": "claude-upstream"},
+				}},
+				{ID: 32, Platform: service.PlatformKiro, Extra: map[string]any{"mixed_scheduling": true},
+					Credentials: map[string]any{"model_mapping": map[string]any{
+						"claude-opus-4-8": "claude-opus-4.8", "kimi-k3": "kimi-k3",
+					}},
+				},
+			},
+			6: {{ID: 61, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth, Credentials: map[string]any{
+				"model_mapping": map[string]any{
+					"claude-opus-4-8": "gpt-5.5", "gpt-5.5": "gpt-5.5",
+					"gpt-image-2": "gpt-image-2", "codex-auto-review": "gpt-6.1-sol",
+					"gpt-6.1-sol":           "gpt-6.1-sol",
+					"claude-only-on-openai": "gpt-6.1-sol",
+				},
 			}}},
 		}},
 		modelCatalogGroupResolverStub{groups: groups},
 	)
 
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodGet, "/models?client_version=0.144.0", nil)
-	setUnifiedAPIKeyForGatewayModelsTest(c)
+	for _, path := range []string{"/models", "/v1/models"} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, path, nil)
+		setUnifiedAPIKeyForGatewayModelsTest(c)
+		h.Models(c)
 
-	h.Models(c)
+		require.Equal(t, http.StatusOK, rec.Code)
+		var got gatewayModelsResponseForTest
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		require.Equal(t, []string{"claude-opus-4-8", "codex-auto-review", "gpt-5.5", "gpt-6.1-sol", "gpt-image-2", "messages-only"}, modelIDsForTest(got.Data))
 
-	require.Equal(t, http.StatusOK, rec.Code)
-	require.JSONEq(t, `{
-		"models": [
-			{"slug": "claude-public-4-6"},
-			{"slug": "gpt-public-5-5"},
-			{"slug": "shared-model"}
-		]
-	}`, rec.Body.String())
+		rec = httptest.NewRecorder()
+		c, _ = gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, path+"?client_version=0.144.0", nil)
+		setUnifiedAPIKeyForGatewayModelsTest(c)
+		h.Models(c)
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.JSONEq(t, `{"models":[{"slug":"claude-opus-4-8"},{"slug":"gpt-6.1-sol"}]}`, rec.Body.String())
+	}
+}
+
+func TestGatewayModels_AnthropicGroupWithMixedKiroUsesConfiguredModelSources(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	group := &service.Group{ID: 5, Platform: service.PlatformAnthropic}
+	kiro := service.Account{ID: 1, Platform: service.PlatformKiro, Extra: map[string]any{"mixed_scheduling": true},
+		Credentials: map[string]any{"model_mapping": map[string]any{"claude-opus-*": "claude-opus-5.5"}},
+	}
+	native := service.Account{ID: 2, Platform: service.PlatformAnthropic, Type: service.AccountTypeOAuth,
+		Credentials: map[string]any{"model_mapping": map[string]any{
+			"claude-sonnet-custom-*": "claude-sonnet-4-6", "claude-sonnet-4-5-20250929": "claude-sonnet-4-5-20250929",
+		}},
+	}
+	antigravity := service.Account{ID: 3, Platform: service.PlatformAntigravity, Extra: map[string]any{"mixed_scheduling": true}}
+	for _, tc := range []struct {
+		name       string
+		accounts   []service.Account
+		configured []service.Account
+		selected   []string
+		want       []string
+	}{
+		{name: "all accounts cooling down", configured: []service.Account{kiro}},
+		{name: "antigravity without kiro", accounts: []service.Account{antigravity}, want: claude.DefaultModelIDs()},
+		{"custom models routed by patterns or aliases", []service.Account{kiro, native, antigravity}, []service.Account{kiro, native, antigravity},
+			[]string{"claude-opus-5-5", "claude-opus-5-5-thinking", "claude-sonnet-custom-v1", "claude-sonnet-4-5", "claude-opus-4-5-20251101", "claude-fable-5-2"},
+			[]string{"claude-opus-5-5", "claude-sonnet-custom-v1", "claude-sonnet-4-5", "claude-opus-4-5-20251101"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newGatewayModelsHandlerForTest(&gatewayModelsAccountRepoStub{
+				byGroup:        map[int64][]service.Account{group.ID: tc.accounts},
+				catalogByGroup: map[int64][]service.Account{group.ID: tc.configured},
+			})
+			group.ModelsListConfig = service.GroupModelsListConfig{Enabled: len(tc.selected) > 0, Models: tc.selected}
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+			c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{Group: group})
+			h.Models(c)
+			require.Equal(t, http.StatusOK, rec.Code)
+			var got gatewayModelsResponseForTest
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+			require.ElementsMatch(t, tc.want, modelIDsForTest(got.Data))
+		})
+	}
 }
 
 func TestGatewayModels_UnifiedCatalogFailureReturnsInternalError(t *testing.T) {

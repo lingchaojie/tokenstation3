@@ -53,7 +53,7 @@ func TestGatewayModelCatalogCache_UsesVersionedGroupPlatformKeyAndTTL(t *testing
 	require.NoError(t, cache.SetModelCatalog(ctx, 3, " anthropic ", []string{"claude-public"}, 10*time.Minute))
 
 	key := buildModelCatalogKey(3, service.PlatformAnthropic)
-	require.Equal(t, "gateway:model_catalog:v1:group:3:platform:anthropic", key)
+	require.Equal(t, "gateway:model_catalog:v2:group:3:platform:anthropic", key)
 	raw, err := mr.Get(key)
 	require.NoError(t, err)
 	require.Equal(t, `["claude-public"]`, raw)

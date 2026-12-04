@@ -663,10 +663,20 @@ func autoBindingKeyTypeFromContext(ctx context.Context) string {
 	if keyType != APIKeyTypeOpenAI {
 		return keyType
 	}
-	if modelFamilyAPIKeyType(ingressModelFromContext(ctx)) == APIKeyTypeAnthropic {
+	return autoOpenAICompatibleKeyType(ingressModelFromContext(ctx))
+}
+
+// AutoKeyOpenAICompatibleModelGroupMatches reports whether an automatic key
+// sends an OpenAI-compatible request for model to this catalog group's type.
+func AutoKeyOpenAICompatibleModelGroupMatches(model, groupPlatform string) bool {
+	return autoOpenAICompatibleKeyType(model) == APIKeyTypeFromGroupPlatform(groupPlatform)
+}
+
+func autoOpenAICompatibleKeyType(model string) string {
+	if modelFamilyAPIKeyType(model) == APIKeyTypeAnthropic {
 		return APIKeyTypeAnthropic
 	}
-	return keyType
+	return APIKeyTypeOpenAI
 }
 
 func modelFamilyAPIKeyType(model string) string {

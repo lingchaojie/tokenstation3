@@ -1314,15 +1314,15 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 	}
 
 	// Get available models from account configurations for the selected group platform.
-	availableModels := h.gatewayService.GetAvailableModels(c.Request.Context(), groupID, platform)
+	listing := h.gatewayService.GetAvailableModelList(c.Request.Context(), groupID, platform)
+	availableModels := listing.IDs
 	if apiKey != nil && apiKey.Group != nil && apiKey.Group.CustomModelsListEnabled() {
-		fallbackModels := defaultModelIDsForPlatform(platform)
-		source := modelListingSource(platform, availableModels, fallbackModels)
-		writeAllowlistedModelsList(c, platform, filterModelsByCustomList(source, fallbackModels, apiKey.Group.ModelsListConfig.Models))
+		modelIDs := filterModelsByCustomList(platform, listing, defaultModelIDsForPlatform(platform), apiKey.Group.ModelsListConfig.Models)
+		writeAllowlistedModelsList(c, platform, modelIDs)
 		return
 	}
 
-	if len(availableModels) > 0 || (platform == service.PlatformOpenAI && availableModels != nil) {
+	if len(availableModels) > 0 || listing.HasMixedKiro || (platform == service.PlatformOpenAI && availableModels != nil) {
 		writeModelsList(c, platform, availableModels)
 		return
 	}
@@ -1395,16 +1395,13 @@ func (h *GatewayHandler) codexModelIDsForGroup(ctx context.Context, group *servi
 	if platform == "" {
 		platform = group.Platform
 	}
-	availableModels := h.gatewayService.GetAvailableModels(ctx, groupID, platform)
+	listing := h.gatewayService.GetAvailableModelList(ctx, groupID, platform)
+	availableModels := listing.IDs
 	fallbackModels := defaultCodexModelIDsForPlatform(platform)
 	if group.CustomModelsListEnabled() {
-		return filterModelsByCustomList(
-			modelListingSource(platform, availableModels, fallbackModels),
-			fallbackModels,
-			group.ModelsListConfig.Models,
-		)
+		return filterModelsByCustomList(platform, listing, fallbackModels, group.ModelsListConfig.Models)
 	}
-	if len(availableModels) > 0 {
+	if len(availableModels) > 0 || listing.HasMixedKiro || (platform == service.PlatformOpenAI && availableModels != nil) {
 		return availableModels
 	}
 	return fallbackModels
@@ -1539,16 +1536,16 @@ func modelListingSource(platform string, availableModels, fallbackModels []strin
 	return availableModels
 }
 
-func filterModelsByCustomList(availableModels, fallbackModels, selectedModels []string) []string {
+func filterModelsByCustomList(platform string, listing service.AvailableModelList, fallbackModels, selectedModels []string) []string {
+	availableModels := listing.IDs
+	if !listing.HasMixedKiro {
+		availableModels = modelListingSource(platform, availableModels, fallbackModels)
+	}
 	if len(selectedModels) == 0 {
 		return availableModels
 	}
-	source := availableModels
-	if len(source) == 0 {
-		source = fallbackModels
-	}
-	allowed := make([]string, 0, len(source))
-	for _, model := range source {
+	allowed := make([]string, 0, len(availableModels))
+	for _, model := range availableModels {
 		if model = strings.TrimSpace(model); model != "" {
 			allowed = append(allowed, model)
 		}
@@ -1557,7 +1554,8 @@ func filterModelsByCustomList(availableModels, fallbackModels, selectedModels []
 	filtered := make([]string, 0, len(selectedModels))
 	for _, model := range selectedModels {
 		model = strings.TrimSpace(model)
-		if model == "" || !customModelsListAllowsModel(allowed, model) {
+		if model == "" ||
+			(!customModelsListAllowsModel(allowed, model, !listing.HasMixedKiro) && !listing.SupportsAdditionalModelID(model)) {
 			continue
 		}
 		if _, ok := seen[model]; ok {
@@ -1569,11 +1567,14 @@ func filterModelsByCustomList(availableModels, fallbackModels, selectedModels []
 	return filtered
 }
 
-func customModelsListAllowsModel(availablePatterns []string, model string) bool {
+func customModelsListAllowsModel(availablePatterns []string, model string, normalizeClaudeAliases bool) bool {
 	for _, pattern := range availablePatterns {
 		if pattern == model || (strings.HasSuffix(pattern, "*") && strings.HasPrefix(model, strings.TrimSuffix(pattern, "*"))) {
 			return true
 		}
+	}
+	if !normalizeClaudeAliases {
+		return false
 	}
 	normalizedClaudeModel := claude.NormalizeModelID(strings.TrimSuffix(model, "-thinking"))
 	if normalizedClaudeModel != model {

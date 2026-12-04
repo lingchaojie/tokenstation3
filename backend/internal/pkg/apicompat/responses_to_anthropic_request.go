@@ -18,7 +18,8 @@ func ResponsesToAnthropicRequest(req *ResponsesRequest) (*AnthropicRequest, erro
 }
 
 type ResponsesToAnthropicOptions struct {
-	EnableCompaction bool
+	EnableCompaction    bool
+	OmitDefaultThinking bool
 }
 
 // ResponsesToAnthropicRequestWithOptions enables protocol extensions only for
@@ -115,6 +116,8 @@ func ResponsesToAnthropicRequestWithOptions(req *ResponsesRequest, options Respo
 		}
 		if req.Reasoning != nil && req.Reasoning.Effort != "" {
 			effort = req.Reasoning.Effort
+		} else if options.OmitDefaultThinking {
+			return out, nil
 		}
 		if isSonnet55 && effort == "none" {
 			// OpenAI's no-reasoning request maps to Sonnet 5.5's lowest

@@ -72,7 +72,9 @@ func TestGatewayService_GetConfiguredModelCatalog_AggregatesConcretePublicKeys(t
 			Platform: PlatformKiro,
 			Extra:    map[string]any{"mixed_scheduling": true},
 			Credentials: map[string]any{"model_mapping": map[string]any{
-				"kiro-public": "kiro-upstream",
+				"claude-opus-5-5":          "claude-opus-5.5",
+				"claude-opus-5-5-thinking": "claude-opus-5.5",
+				"kimi-k3":                  "kimi-k3",
 			}},
 		},
 		{
@@ -95,10 +97,38 @@ func TestGatewayService_GetConfiguredModelCatalog_AggregatesConcretePublicKeys(t
 	models, err := svc.GetConfiguredModelCatalog(context.Background(), &Group{ID: 3, Platform: PlatformAnthropic})
 
 	require.NoError(t, err)
-	require.Equal(t, []string{"claude-public", "kiro-public"}, models)
+	require.Equal(t, []string{"claude-opus-5-5", "claude-public"}, models)
+	kiro := &repo.accounts[2]
+	require.True(t, kiro.IsModelSupported("claude-opus-5-5-thinking"), "the existing alias must still route")
 	require.NotContains(t, models, "claude-upstream")
 	require.NotContains(t, models, "claude-*")
 	require.Equal(t, 1, repo.calls)
+}
+
+func TestGatewayService_GetConfiguredModelCatalog_HonorsOpenAISubscriptionRetirement(t *testing.T) {
+	oauth := Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth,
+		Credentials: map[string]any{"model_mapping": map[string]any{
+			"gpt-5.5": "gpt-5.5", "retired-alias": "gpt-5.5", "gpt-current": "gpt-6.1-sol",
+		}},
+	}
+	apiKey := Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
+		Credentials: map[string]any{"model_mapping": map[string]any{"gpt-5.5": "gpt-5.5"}},
+	}
+	for _, tc := range []struct {
+		name     string
+		accounts []Account
+		want     []string
+	}{
+		{"subscription only", []Account{oauth}, []string{"gpt-current"}},
+		{"with API key", []Account{oauth, apiKey}, []string{"gpt-5.5", "gpt-current"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &GatewayService{accountRepo: &modelCatalogAccountRepoStub{accounts: tc.accounts}}
+			models, err := svc.GetConfiguredModelCatalog(context.Background(), &Group{ID: 6, Platform: PlatformOpenAI})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, models)
+		})
+	}
 }
 
 func TestGatewayService_GetConfiguredModelCatalog_OpenAIPassthroughContributesNoStaleMapping(t *testing.T) {

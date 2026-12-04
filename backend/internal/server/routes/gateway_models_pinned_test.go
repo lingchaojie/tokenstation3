@@ -156,3 +156,55 @@ func TestGatewayRoutesRetrievePinnedModel(t *testing.T) {
 	}
 	require.Zero(t, upstream.codexCalls.Load(), "retrieve never dispatches a Codex manifest")
 }
+
+func TestGatewayRoutesAnthropicModelsUseMixedKiroMappings(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repo := &pinnedModelsRoutesRepository{account: service.Account{
+		ID: 7, Platform: service.PlatformKiro, Type: service.AccountTypeOAuth,
+		Status: service.StatusActive, Schedulable: true,
+		Extra: map[string]any{"mixed_scheduling": true},
+		Credentials: map[string]any{"model_mapping": map[string]any{
+			"claude-opus-5-5":          "claude-opus-5.5",
+			"claude-opus-5-5-thinking": "claude-opus-5.5",
+			"kimi-k3":                  "kimi-k3",
+		}},
+	}}
+	gateway := service.NewGatewayService(repo,
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+	)
+	cfg := &config.Config{RunMode: config.RunModeSimple}
+	h := &handler.Handlers{
+		Gateway:       handler.NewGatewayHandler(gateway, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, cfg, nil, nil),
+		OpenAIGateway: handler.NewOpenAIGatewayHandler(nil, nil, nil, nil, nil, nil, nil, nil, cfg, nil),
+		AsyncImage:    handler.NewAsyncImageHandler(nil, nil),
+	}
+	group := &service.Group{ID: 1, Platform: service.PlatformAnthropic}
+	router := gin.New()
+	RegisterGatewayRoutes(router, h, servermiddleware.APIKeyAuthMiddleware(func(c *gin.Context) {
+		c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{GroupID: &group.ID, Group: group})
+		c.Next()
+	}), nil, nil, nil, nil, cfg)
+
+	for _, selected := range [][]string{nil, {"claude-fable-5", "claude-opus-5-5-thinking", "claude-opus-5-5"}, {"claude-fable-5"}} {
+		group.ModelsListConfig = service.GroupModelsListConfig{Enabled: len(selected) > 0, Models: selected}
+		want := []string{"claude-opus-5-5"}
+		if len(selected) == 1 {
+			want = nil
+		}
+		for _, path := range []string{"/models", "/v1/models"} {
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+			require.Equal(t, http.StatusOK, w.Code, "%s: %s", path, w.Body.String())
+			var response struct {
+				Data []struct{ ID string } `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+			var ids []string
+			for _, item := range response.Data {
+				ids = append(ids, item.ID)
+			}
+			require.Equal(t, want, ids, "%s, selected: %v", path, selected)
+		}
+	}
+}

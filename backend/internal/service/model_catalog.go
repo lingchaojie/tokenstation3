@@ -19,6 +19,24 @@ type ModelCatalogCache interface {
 	SetModelCatalog(ctx context.Context, groupID int64, platform string, models []string, ttl time.Duration) error
 }
 
+func modelVisibleOnGroupPlatform(groupPlatform, accountPlatform, model string) bool {
+	switch {
+	case groupPlatform == PlatformAnthropic && accountPlatform == PlatformKiro:
+		// Mixed Kiro accounts list Claude IDs. The forwarding path still accepts
+		// configured thinking aliases for clients that already use them.
+		return isMixedKiroPublicModelID(model)
+	case groupPlatform == PlatformGemini && accountPlatform != groupPlatform:
+		return mixedListingModelAllowed(groupPlatform, model)
+	default:
+		return true
+	}
+}
+
+func isMixedKiroPublicModelID(model string) bool {
+	id := strings.ToLower(strings.TrimSpace(model))
+	return strings.HasPrefix(id, "claude-") && !strings.HasSuffix(id, "-thinking") && !strings.Contains(id, "*")
+}
+
 func (s *GatewayService) GetConfiguredModelCatalog(ctx context.Context, group *Group) ([]string, error) {
 	if s == nil || s.accountRepo == nil || group == nil || group.ID <= 0 {
 		return []string{}, nil
@@ -63,12 +81,12 @@ func (s *GatewayService) loadConfiguredModelCatalog(ctx context.Context, group *
 		if account.Platform != platform && !accountEligibleForMixedPlatform(account, platform) {
 			continue
 		}
-		if platform == PlatformOpenAI && account.IsOpenAIPassthroughEnabled() {
+		if platform == PlatformOpenAI && account.IsOpenAIPassthroughEnabled() && !account.IsOpenAIPassthroughModelFilterEnabled() {
 			continue
 		}
 		for rawID := range account.GetModelMapping() {
 			id := strings.TrimSpace(rawID)
-			if id == "" || strings.Contains(id, "*") {
+			if id == "" || strings.Contains(id, "*") || !modelVisibleOnGroupPlatform(platform, account.Platform, id) {
 				continue
 			}
 			set[id] = struct{}{}
@@ -80,6 +98,9 @@ func (s *GatewayService) loadConfiguredModelCatalog(ctx context.Context, group *
 		models = append(models, id)
 	}
 	sort.Strings(models)
+	if platform == PlatformOpenAI {
+		models = filterRetiredOpenAIModelIDs(accounts, models)
+	}
 	if s.modelCatalogCache != nil {
 		if err := s.modelCatalogCache.SetModelCatalog(ctx, group.ID, platform, models, modelCatalogCacheTTL); err != nil {
 			slog.Warn("model_catalog_cache_write_failed", "group_id", group.ID, "platform", platform, "error", err)

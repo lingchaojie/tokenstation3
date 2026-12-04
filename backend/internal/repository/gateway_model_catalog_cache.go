@@ -12,7 +12,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-const modelCatalogPrefix = "gateway:model_catalog:v1:"
+const modelCatalogPrefix = "gateway:model_catalog:v2:"
 
 func buildModelCatalogKey(groupID int64, platform string) string {
 	return fmt.Sprintf("%sgroup:%d:platform:%s", modelCatalogPrefix, groupID, strings.TrimSpace(platform))

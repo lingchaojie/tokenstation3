@@ -96,7 +96,11 @@ func (s *GatewayService) ForwardAsResponses(
 		return nil, err
 	}
 	responsesReq.Model = mappedModel
-	anthropicReq, err := apicompat.ResponsesToAnthropicRequestWithOptions(&responsesReq, apicompat.ResponsesToAnthropicOptions{EnableCompaction: account != nil && account.IsKiro()})
+	kiroDirectMode := isKiroDirectModeAccount(account)
+	anthropicReq, err := apicompat.ResponsesToAnthropicRequestWithOptions(&responsesReq, apicompat.ResponsesToAnthropicOptions{
+		EnableCompaction:    account.IsKiro(),
+		OmitDefaultThinking: kiroDirectMode && strings.HasSuffix(strings.ToLower(strings.TrimSpace(originalModel)), "-thinking"),
+	})
 	if err != nil {
 		if isClaude55SignedThinkingModel(mappedModel) {
 			writeResponsesError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
@@ -145,7 +149,6 @@ func (s *GatewayService) ForwardAsResponses(
 	anthropicBody = enforceCacheControlLimit(anthropicBody)
 
 	forwardedBody := anthropicBody
-	kiroDirectMode := isKiroDirectModeAccount(account)
 	var resp *http.Response
 	finishCapture := func() {}
 	if kiroDirectMode {

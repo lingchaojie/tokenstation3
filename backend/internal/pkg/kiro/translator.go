@@ -1742,12 +1742,19 @@ func normalizeInlineSystemMessages(messages gjson.Result) []gjson.Result {
 }
 
 func deriveThinkingDirective(body []byte, headers http.Header) *thinkingDirective {
-	if override := thinkingDirectiveFromModel(gjson.GetBytes(body, "model").String()); override != nil {
-		return override
+	thinkingType := strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "thinking.type").String()))
+	effort := strings.TrimSpace(gjson.GetBytes(body, "output_config.effort").String())
+	switch effort {
+	case "low", "medium", "high", "xhigh", "max":
+	default:
+		// Compatibility adapters may supply OpenAI-only levels such as "none".
+		effort = ""
 	}
-	switch thinkingType := strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "thinking.type").String())); thinkingType {
+	if thinkingType == "" && effort != "" {
+		thinkingType = "adaptive"
+	}
+	switch thinkingType {
 	case "adaptive":
-		effort := strings.TrimSpace(gjson.GetBytes(body, "output_config.effort").String())
 		if effort == "" {
 			effort = "high"
 		}
@@ -1761,7 +1768,16 @@ func deriveThinkingDirective(body []byte, headers http.Header) *thinkingDirectiv
 		if budget <= 0 {
 			budget = 16000
 		}
-		return &thinkingDirective{Mode: "enabled", BudgetTokens: budget}
+		return &thinkingDirective{Mode: "enabled", BudgetTokens: budget, Effort: effort}
+	case "":
+		// Compatibility hints apply only when the client omitted a directive.
+	default:
+		// Explicitly disabled or a mode this translator does not implement.
+		return nil
+	}
+	model := gjson.GetBytes(body, "model").String()
+	if legacy := thinkingDirectiveFromModel(model); legacy != nil {
+		return legacy
 	}
 	if headers != nil {
 		if beta := headers.Get("Anthropic-Beta"); strings.Contains(beta, "interleaved-thinking") {
@@ -1771,8 +1787,7 @@ func deriveThinkingDirective(body []byte, headers http.Header) *thinkingDirectiv
 	if effort := gjson.GetBytes(body, "reasoning_effort").String(); effort != "" && effort != "none" {
 		return &thinkingDirective{Mode: "enabled", BudgetTokens: 16000}
 	}
-	model := strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "model").String()))
-	if strings.Contains(model, "-reason") {
+	if strings.Contains(strings.ToLower(model), "-reason") {
 		return &thinkingDirective{Mode: "enabled", BudgetTokens: 16000}
 	}
 	return nil
@@ -1892,25 +1907,23 @@ func buildAdditionalModelRequestFields(thinking *thinkingDirective, modelID stri
 	if !isOutputConfigPathModel(modelID) {
 		return nil
 	}
-	if thinking.Mode == "adaptive" {
-		effort := strings.TrimSpace(thinking.Effort)
+	effort := strings.TrimSpace(thinking.Effort)
+	switch thinking.Mode {
+	case "adaptive":
 		if effort == "" {
 			effort = "high"
 		}
-		return map[string]any{
-			"thinking":      map[string]any{"type": "adaptive", "display": "summarized"},
-			"output_config": map[string]any{"effort": effort},
+	case "enabled":
+		if effort == "" {
+			effort = budgetToEffort(thinking.BudgetTokens)
 		}
+	default:
+		return nil
 	}
-	// enabled 模式对 output_config 路径模型也映射为 adaptive + effort
-	if thinking.Mode == "enabled" {
-		effort := budgetToEffort(thinking.BudgetTokens)
-		return map[string]any{
-			"thinking":      map[string]any{"type": "adaptive", "display": "summarized"},
-			"output_config": map[string]any{"effort": effort},
-		}
+	return map[string]any{
+		"thinking":      map[string]any{"type": "adaptive", "display": "summarized"},
+		"output_config": map[string]any{"effort": effort},
 	}
-	return nil
 }
 
 // isOutputConfigPathModel 判断模型是否使用 output_config 路径（Claude 4.6+）。
