@@ -162,6 +162,7 @@ func (s *OpenAIGatewayService) BuildGroupConfiguredCodexModelsManifest(
 		nil,
 		group.ModelsListConfig.Models,
 		group.CustomModelsListEnabled(),
+		nil, group,
 	)
 	if err != nil {
 		return nil, false, fmt.Errorf("build group configured Codex models: %w", err)
@@ -207,6 +208,7 @@ func (s *OpenAIGatewayService) MergeGroupConfiguredCodexModels(
 		configuredModels,
 		group.ModelsListConfig.Models,
 		group.CustomModelsListEnabled(),
+		accounts, group,
 	)
 	if err != nil {
 		return fmt.Errorf("merge group configured Codex models: %w", err)
@@ -1277,11 +1279,29 @@ func BuildDeepSeekCodexModelsManifest(modelIDs []string) ([]byte, error) {
 	return BuildCodexModelsManifest(modelIDs)
 }
 
+// Use the same account-specific capabilities when a remote manifest omits
+// an Astra model that is explicitly exposed via a public alias.
+func configuredCodexProjection(modelID, target string, accounts []Account, group *Group) (json.RawMessage, error) {
+	if openai.GPT63ModelID(firstNonEmpty(target, modelID)) == "" {
+		return json.Marshal(newConfiguredCodexModelDescriptor(firstNonEmpty(target, modelID)))
+	}
+	body, err := buildCodexModelsManifestForAccounts(PlatformOpenAI, []string{modelID}, accounts, group)
+	if err != nil {
+		return nil, err
+	}
+	_, entries, err := modelCatalogEntries(body, "models")
+	if err != nil || len(entries) == 0 {
+		return nil, err
+	}
+	return entries[0], nil
+}
+
 func mergeConfiguredCodexModelsManifest(
 	body []byte,
 	configuredModels []string,
 	selectedModels []string,
 	filterBySelection bool,
+	accounts []Account, group *Group,
 ) ([]byte, bool, error) {
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(body, &envelope); err != nil {
@@ -1358,9 +1378,16 @@ func mergeConfiguredCodexModelsManifest(
 		if _, exists := seen[modelID]; exists {
 			continue
 		}
-		rawModel, err := json.Marshal(newConfiguredCodexModelDescriptor(modelID))
+		target := resolveCodexCatalogMetadataModel(PlatformOpenAI, modelID, accounts)
+		if openai.GPT63ModelID(target) == "" {
+			target = modelID
+		}
+		rawModel, err := configuredCodexProjection(modelID, target, accounts, group)
 		if err != nil {
 			return nil, false, err
+		}
+		if len(rawModel) == 0 {
+			continue
 		}
 		merged = append(merged, rawModel)
 		seen[modelID] = struct{}{}
@@ -2380,7 +2407,9 @@ func completeAPIKeyCodexModelsManifestMetadata(body []byte, completeAll bool, ac
 		// 别名按实际目标补齐模板，避免将 GPT-5.5 的默认提示词发给 Astra。
 		astra := openai.GPT63ModelID(capabilityModel) != ""
 		if capabilityModel != slug && (astra || openai.GPT63ModelID(slug) != "") {
-			descriptor.ModelMessages.InstructionsTemplate = codexInstructionsTemplateForModel(capabilityModel)
+			descriptor = newConfiguredCodexModelDescriptor(capabilityModel)
+			descriptor.Slug, descriptor.DisplayName = slug, slug
+			descriptor.Description = configuredCodexCustomDescription
 		}
 		// A subscription descriptor alone cannot establish audio support for an API key.
 		descriptor.InputModalities = codexAudioInputModalities(descriptor.InputModalities, false)
@@ -2490,18 +2519,24 @@ func filterAstra63ServiceTiers(fields map[string]json.RawMessage) bool {
 		fields["default_service_tier"] = json.RawMessage("null")
 		changed = true
 	}
-	var tiers []json.RawMessage
-	if json.Unmarshal(fields["service_tiers"], &tiers) != nil {
-		return changed
+	for _, key := range []string{"service_tiers", "additional_speed_tiers"} {
+		var tiers []json.RawMessage
+		if json.Unmarshal(fields[key], &tiers) != nil {
+			continue
+		}
+		filtered := slices.DeleteFunc(tiers, func(raw json.RawMessage) bool {
+			item := gjson.ParseBytes(raw)
+			if item.IsObject() {
+				item = item.Get("id")
+			}
+			return strings.EqualFold(strings.TrimSpace(item.String()), OpenAIFastTierUltrafast)
+		})
+		if len(filtered) != len(tiers) {
+			fields[key], _ = json.Marshal(filtered)
+			changed = true
+		}
 	}
-	filtered := slices.DeleteFunc(tiers, func(raw json.RawMessage) bool {
-		return strings.EqualFold(strings.TrimSpace(gjson.GetBytes(raw, "id").String()), OpenAIFastTierUltrafast)
-	})
-	if len(filtered) == len(tiers) {
-		return changed
-	}
-	fields["service_tiers"], _ = json.Marshal(filtered)
-	return true
+	return changed
 }
 
 // 只移除空模板或与旧默认值完全一致的模板，交给清单补全逻辑填入官方内容。

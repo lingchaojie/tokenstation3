@@ -14,12 +14,26 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 )
+
+// Preserve the selected speed through both Messages converters. Let the shared
+// policy handle unsupported tiers before recording the actual outbound tier.
+func astra63MessagesTier(c *gin.Context, body []byte) string {
+	tier := normalizedOpenAIServiceTierValue(gjson.GetBytes(body, "service_tier").String())
+	if tier == OpenAIFastTierUltrafast || tier == OpenAIFastTierPriority {
+		return tier
+	}
+	if containsBetaToken(c.GetHeader("anthropic-beta"), claude.BetaFastMode) {
+		return OpenAIFastTierPriority
+	}
+	return ""
+}
 
 // ForwardAsAnthropic accepts an Anthropic Messages request body, converts it
 // to OpenAI Responses API format, forwards to the OpenAI upstream, and converts
@@ -124,6 +138,9 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	} else if effort != "" {
+		if openai.GPT63ModelID(upstreamModel) != "" {
+			ctx = withResolvedAstraMessagesPolicy(ctx)
+		}
 		if anthropicReq.OutputConfig == nil {
 			anthropicReq.OutputConfig = &apicompat.AnthropicOutputConfig{}
 		}
@@ -195,7 +212,9 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	isStream := true
 
 	// 3b. Handle BetaFastMode → service_tier: "priority"
-	if containsBetaToken(c.GetHeader("anthropic-beta"), claude.BetaFastMode) {
+	if openai.GPT63ModelID(upstreamModel) != "" {
+		responsesReq.ServiceTier = astra63MessagesTier(c, body)
+	} else if containsBetaToken(c.GetHeader("anthropic-beta"), claude.BetaFastMode) {
 		responsesReq.ServiceTier = "priority"
 	}
 

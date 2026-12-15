@@ -79,6 +79,9 @@ func (s *OpenAIGatewayService) forwardAnthropicViaRawChatCompletions(
 		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	} else if effort != "" {
+		if openai.GPT63ModelID(upstreamModel) != "" {
+			ctx = withResolvedAstraMessagesPolicy(ctx)
+		}
 		chatReq.ReasoningEffort = effort
 	}
 	if openai.GPT63ModelID(upstreamModel) != "" || openai.GPT62ModelID(upstreamModel) != "" || openai.IsGPT61SolModelSpelling(upstreamModel) {
@@ -90,6 +93,10 @@ func (s *OpenAIGatewayService) forwardAnthropicViaRawChatCompletions(
 	}
 
 	serviceTier := extractOpenAIServiceTierFromBody(body)
+	astra63 := openai.GPT63ModelID(upstreamModel) != ""
+	if astra63 {
+		chatReq.ServiceTier = astra63MessagesTier(c, body)
+	}
 
 	chatBody, err := json.Marshal(chatReq)
 	if err != nil {
@@ -115,9 +122,8 @@ func (s *OpenAIGatewayService) forwardAnthropicViaRawChatCompletions(
 		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	}
-	// This conversion does not carry a client-supplied tier. Apply the tier
-	// policy here when the group explicitly forces Ultra Fast.
-	if openAIGroupForcedServiceTier(ctx, account, upstreamModel) == OpenAIFastTierUltrafast {
+	// Other models retain the existing group-forced Ultra Fast behavior.
+	if astra63 || openAIGroupForcedServiceTier(ctx, account, upstreamModel) == OpenAIFastTierUltrafast {
 		chatBody, err = s.applyOpenAIFastPolicyToBody(ctx, account, upstreamModel, chatBody)
 		if err != nil {
 			var blocked *OpenAIFastBlockedError

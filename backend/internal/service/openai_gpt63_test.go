@@ -21,6 +21,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func TestGPT63PublicPersistentReasoning(t *testing.T) {
@@ -603,9 +604,10 @@ func TestGPT63PricingAcrossTiersCacheAndLongContext(t *testing.T) {
 	require.NoError(t, err)
 
 	for name, svc := range map[string]*BillingService{
-		"fallback":         newTestBillingService(),
-		"catalog fallback": NewBillingService(nil, newStubPricingServiceFromJSON(t, `{"other":{"input_cost_per_token":1}}`)),
-		"embedded catalog": NewBillingService(&config.Config{}, embeddedCatalog),
+		"fallback":             newTestBillingService(),
+		"partial Fast catalog": NewBillingService(nil, newStubPricingServiceFromJSON(t, `{"gpt-6.3-astra":{"input_cost_per_token":8e-6,"output_cost_per_token":40e-6,"input_cost_per_token_priority":16e-6,"cache_creation_input_token_cost":10e-6,"cache_read_input_token_cost":4e-7,"long_context_input_token_threshold":272000,"long_context_input_cost_multiplier":2,"long_context_output_cost_multiplier":1.5}}`)),
+		"catalog fallback":     NewBillingService(nil, newStubPricingServiceFromJSON(t, `{"other":{"input_cost_per_token":1}}`)),
+		"embedded catalog":     NewBillingService(&config.Config{}, embeddedCatalog),
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, billedModel := range []string{model, "gpt-6.3-astra-2026-12-11"} {
@@ -961,4 +963,104 @@ func TestGPT63CompactRetryRespectsTierAndPersistentPolicy(t *testing.T) {
 		require.False(t, retry)
 		require.Equal(t, body, got)
 	}
+}
+
+func TestGPT63MessagesTierFollowsOutboundRequest(t *testing.T) {
+	for _, raw := range []bool{false, true} {
+		for _, tier := range []string{"fast", "ultrafast", "group", "beta"} {
+			t.Run(fmt.Sprintf("chat=%t/%s", raw, tier), func(t *testing.T) {
+				s := newAstraOAuthSetup(t, false)
+				s.upstream.resp = &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(codexCompletedSSE(`{"id":"resp_63","model":"gpt-6.3-astra","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1,"output_tokens":1}}`)))}
+				if raw {
+					s.account = forceChatMessagesFallbackAccount()
+					s.svc.cfg = rawChatCompletionsTestConfig()
+					s.upstream.resp = &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"id":"chatcmpl_63","model":"gpt-6.3-astra","choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`))}
+				}
+				s.account.Credentials["model_mapping"] = map[string]any{"public": "gpt-6.3-astra"}
+				body := []byte(`{"model":"public","max_tokens":8,"service_tier":"` + tier + `","messages":[{"role":"user","content":"hi"}]}`)
+				ctx := context.Background()
+				if tier == "group" || tier == "beta" {
+					body = []byte(`{"model":"public","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}`)
+					if tier == "group" {
+						ctx = context.WithValue(ctx, ctxkey.Group, &Group{ID: 1, Platform: PlatformOpenAI, Status: StatusActive, Hydrated: true, ForceOpenAIFast: true})
+					} else {
+						s.c.Request.Header.Set("anthropic-beta", "fast-mode-2026-02-01")
+					}
+				}
+				result, err := s.svc.ForwardAsAnthropic(ctx, s.c, s.account, body, "", "")
+				if tier == "ultrafast" {
+					require.ErrorAs(t, err, new(*OpenAIFastBlockedError))
+					require.Empty(t, s.upstream.requests)
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, "priority", gjson.GetBytes(s.upstream.lastBody, "service_tier").String())
+				require.NotNil(t, result.ServiceTier)
+				require.Equal(t, "priority", *result.ServiceTier)
+			})
+		}
+	}
+}
+
+func TestGPT63MappedSuffixCeiling(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	body := []byte(`{"model":"public","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}`)
+	normalized, _, err := normalizeAstraAndSolRequestReasoning(body, model, "reasoning.effort", model+"-max")
+	require.NoError(t, err)
+	acct := &Account{Platform: PlatformOpenAI}
+	for _, action := range []string{ReasoningEffortOverLimitDeny, ReasoningEffortOverLimitDowngrade} {
+		ctx := WithOpenAIReasoningEffortPolicy(context.Background(), "high", nil, action)
+		got, _, err := enforceOpenAIGPT63PersistentCeilingFromContext(ctx, acct, model, normalized)
+		ws, wsErr := enforceOpenAIWSGPT63PersistentCeiling(normalized, model, &OpenAIWSIngressHooks{MaxReasoningEffort: "high", MaxReasoningEffortOverLimit: action})
+		if action == ReasoningEffortOverLimitDeny {
+			require.True(t, IsReasoningEffortPolicyDenied(err))
+			require.True(t, IsReasoningEffortPolicyDenied(wsErr))
+		} else {
+			require.NoError(t, err)
+			require.NoError(t, wsErr)
+			require.Equal(t, "high", gjson.GetBytes(got, "reasoning.effort").String())
+			require.JSONEq(t, string(got), string(ws))
+		}
+	}
+	for _, raw := range []bool{false, true} {
+		s := newAstraOAuthSetup(t, false)
+		if raw {
+			s.account = forceChatMessagesFallbackAccount()
+			s.svc.cfg = rawChatCompletionsTestConfig()
+		}
+		s.account.Credentials["model_mapping"] = map[string]any{"public": model + "-max"}
+		ctx := WithOpenAIReasoningEffortPolicyForMessages(context.Background(), body, "high", nil, ReasoningEffortOverLimitDeny)
+		_, err := s.svc.ForwardAsAnthropic(ctx, s.c, s.account, body, "", "")
+		require.True(t, IsReasoningEffortPolicyDenied(err))
+		require.Empty(t, s.upstream.requests)
+	}
+}
+
+func TestGPT63ProjectedManifestCapabilities(t *testing.T) {
+	account := forceChatMessagesFallbackAccount()
+	account.Credentials["model_mapping"] = map[string]any{"public": "gpt-6.3-astra"}
+	group := &Group{Platform: PlatformOpenAI}
+	projected, err := projectAccountModelsBody([]byte(`{"models":[]}`), account, group, true)
+	require.NoError(t, err)
+	require.Equal(t, "public", gjson.GetBytes(projected, "models.0.slug").String())
+	require.False(t, gjson.GetBytes(projected, "models.0.use_responses_lite").Bool())
+	require.NotContains(t, gjson.GetBytes(projected, "models.0.input_modalities").Raw, "audio")
+	input := []byte(`{"models":[{"slug":"gpt-6.3-astra","default_service_tier":"ultrafast","additional_speed_tiers":["fast","ultrafast"],"service_tiers":[{"id":"priority"},{"id":"ultrafast"}]},{"slug":"gpt-6.2-sol","service_tiers":[{"id":"ultrafast"}]}]}`)
+	projected, err = projectAccountModelsBody(input, &Account{Type: AccountTypeOAuth, Platform: PlatformOpenAI}, group, true)
+	require.NoError(t, err)
+	require.NotContains(t, gjson.GetBytes(projected, "models.0").Raw, "ultrafast")
+	require.Equal(t, "fast", gjson.GetBytes(projected, "models.0.additional_speed_tiers.0").String())
+	require.Equal(t, "ultrafast", gjson.GetBytes(projected, "models.1.service_tiers.0.id").String())
+}
+
+func TestGPT63ChatBridgeRejectsUnsupportedPublicPersistent(t *testing.T) {
+	s := newAstraOAuthSetup(t, false)
+	s.account = forceChatMessagesFallbackAccount()
+	s.svc.cfg = rawChatCompletionsTestConfig()
+	s.account.Credentials["model_mapping"] = map[string]any{"public": "gpt-6.3-astra"}
+	body := []byte(`{"model":"public","reasoning":{"experimental":{"persistent":{"deadline":"24h"}}},"input":"hi"}`)
+	_, err := s.svc.forwardResponsesViaRawChatCompletions(context.Background(), s.c, s.account, body, time.Now())
+	require.ErrorContains(t, err, "requires Responses for persistent reasoning")
+	require.Empty(t, s.upstream.requests)
+	require.Equal(t, http.StatusBadRequest, s.c.Writer.Status())
 }

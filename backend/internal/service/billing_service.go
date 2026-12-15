@@ -2557,6 +2557,24 @@ func (s *BillingService) applyModelSpecificPricingPolicyEx(model string, pricing
 	}
 	if fastRatio > 0 {
 		enforceOpenAIFastPricingRatio(&cloned, fastRatio)
+		if openai.GPT63ModelID(normalized) != "" && cloned.tokenPricePresenceKnown {
+			// A partial priority catalog selects per-bucket pricing. Carry presence
+			// and source along with the synthesized rates, including free buckets.
+			cloned.inputPriorityPriceConfigured = cloned.inputPriceConfigured
+			cloned.outputPriorityPriceConfigured = cloned.outputPriceConfigured
+			cloned.cacheReadPriorityConfigured = cloned.cacheReadPriceConfigured
+			cloned.cacheWritePriorityConfigured = cloned.cacheWritePriceConfigured
+			cloned.cacheWrite5mPriorityConfigured = cloned.cacheWrite5mPriceConfigured
+			cloned.cacheWrite1hPriorityConfigured = cloned.cacheWrite1hPriceConfigured
+			cloned.CacheReadPricePerTokenPriority = cloned.CacheReadPricePerToken * fastRatio
+			cloned.CacheCreationPricePerTokenPriority = cloned.CacheCreationPricePerToken * fastRatio
+			cloned.CacheCreation5mPricePriority = cloned.CacheCreation5mPrice * fastRatio
+			cloned.CacheCreation1hPricePriority = cloned.CacheCreation1hPrice * fastRatio
+			p := &cloned.provenance
+			p.InputPriority, p.OutputPriority = p.Input, p.Output
+			p.CacheReadPriority, p.CacheWritePriority = p.CacheRead, p.CacheWrite
+			p.CacheWrite5mPriority, p.CacheWrite1hPriority = p.CacheWrite5m, p.CacheWrite1h
+		}
 		if (openai.IsGPT6SolOrLunaModelSpelling(normalized) || openai.IsGPT61SolModelSpelling(normalized) || openai.IsGPT61TerraModelSpelling(normalized) || openai.GPT62ModelID(normalized) != "" || openai.GPT63ModelID(normalized) != "") && cloned.CacheCreationPriceExplicit {
 			cloned.CacheCreationPricePerTokenPriority = cloned.CacheCreationPricePerToken * fastRatio
 		}

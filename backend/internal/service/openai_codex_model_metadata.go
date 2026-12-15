@@ -98,7 +98,7 @@ func accountCodexToolCapabilities(account *Account, modelID string) map[string]j
 	}
 	parsed, err := url.Parse(baseURL)
 	official := err == nil && (strings.EqualFold(parsed.Hostname(), "api.openai.com") ||
-		((account.IsOpenAIOAuth() || (account.IsOpenAIOAuthLike() && openai.GPT62ModelID(modelID) != "")) && strings.EqualFold(parsed.Hostname(), "chatgpt.com")))
+		((account.IsOpenAIOAuth() || (account.IsOpenAIOAuthLike() && astraAndSolReasoningModelID(modelID) != "")) && strings.EqualFold(parsed.Hostname(), "chatgpt.com")))
 	if account.IsOpenAI() && (openai.GPT63ModelID(modelID) != "" || openai.GPT62ModelID(modelID) != "" || isOpenAIGPT6AstraModel(modelID) || openai.IsGPT61SolModelSpelling(modelID) || openai.IsGPT61TerraModelSpelling(modelID)) && official {
 		defaults := map[string]json.RawMessage{
 			"supports_search_tool":  json.RawMessage("true"),
@@ -107,7 +107,7 @@ func accountCodexToolCapabilities(account *Account, modelID string) map[string]j
 			"tool_mode":             json.RawMessage("null"),
 			"use_responses_lite":    json.RawMessage("false"),
 		}
-		if account.IsOpenAIOAuth() || (account.IsOpenAIOAuthLike() && openai.GPT62ModelID(modelID) != "") {
+		if account.IsOpenAIOAuth() || (account.IsOpenAIOAuthLike() && astraAndSolReasoningModelID(modelID) != "") {
 			defaults["tool_mode"] = json.RawMessage(`"code_mode_only"`)
 			defaults["use_responses_lite"] = json.RawMessage("true")
 		}
@@ -123,7 +123,7 @@ func accountCodexToolCapabilities(account *Account, modelID string) map[string]j
 			target = base
 		}
 		_, disabled := apiKeyCodexModelsWithoutResponsesLite[target]
-		if disabled {
+		if disabled && (openai.GPT63ModelID(target) != "" || bytes.Equal(capabilities["use_responses_lite"], []byte("true"))) {
 			capabilities["use_responses_lite"] = json.RawMessage("false")
 		}
 	}

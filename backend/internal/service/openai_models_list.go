@@ -12,6 +12,8 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/tidwall/gjson"
 )
 
 // FetchOpenAIModelsList discovers a single account's raw public model catalog.
@@ -180,8 +182,50 @@ func projectAccountModelsBody(body []byte, account *Account, group *Group, codex
 	if err != nil {
 		return nil, err
 	}
+	if codex {
+		projected, err = filterProjectedAstraTiers(projected, account)
+		if err != nil {
+			return nil, err
+		}
+	}
 	filtered, _, err := filterRetiredOpenAIPublicModelsBody(projected, []Account{*account}, codex)
 	return filtered, err
+}
+
+// Sanitize after projection so OAuth, pinned, passthrough and mapped catalogs
+// cannot reintroduce a retired speed tier from a cached upstream descriptor.
+func filterProjectedAstraTiers(body []byte, account *Account) ([]byte, error) {
+	envelope, entries, err := modelCatalogEntries(body, "models")
+	if err != nil {
+		return nil, err
+	}
+	changed := false
+	for i, raw := range entries {
+		target := gjson.GetBytes(raw, "slug").String()
+		if !account.IsOpenAIPassthroughEnabled() {
+			target = account.GetMappedModel(target)
+		}
+		if openai.GPT63ModelID(target) == "" {
+			continue
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil || !filterAstra63ServiceTiers(fields) {
+			continue
+		}
+		entries[i], err = json.Marshal(fields)
+		if err != nil {
+			return nil, err
+		}
+		changed = true
+	}
+	if !changed {
+		return body, nil
+	}
+	envelope["models"], err = json.Marshal(entries)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(envelope)
 }
 
 // projectAccountModelAliases retains the source entry's metadata, never changes
@@ -264,11 +308,11 @@ func projectAccountModelAliases(body []byte, account *Account, group *Group, cod
 				}
 			}
 			if matched && !available && isOpenAICodexGPTModel(target) {
-				encoded, err := json.Marshal(newConfiguredCodexModelDescriptor(target))
+				encoded, err := configuredCodexProjection(id, target, []Account{*account}, group)
 				if err != nil {
 					return nil, err
 				}
-				raw, available = encoded, true
+				raw, available = encoded, len(encoded) > 0
 			}
 		}
 		if !matched || !available {

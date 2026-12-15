@@ -65,6 +65,11 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 			responsesReq.Reasoning.Effort = gjson.GetBytes(body, "reasoning.effort").String()
 		}
 	}
+	if openai.GPT63ModelID(upstreamModel) != "" && gjson.GetBytes(body, "reasoning.experimental.persistent").IsObject() {
+		err := fmt.Errorf("%s requires Responses for persistent reasoning; this account only supports Chat Completions", upstreamModel)
+		writeOpenAIResponsesFallbackError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		return nil, err
+	}
 	if err := validateGPT61CompatRequest(body, upstreamModel); err != nil {
 		writeOpenAIResponsesFallbackError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
