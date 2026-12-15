@@ -251,26 +251,28 @@ func TestGatewayModels_UnifiedCatalogFiltersByAccountAndCodexRoute(t *testing.T)
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 		require.Equal(t, []string{"claude-opus-4-8", "codex-auto-review", "gpt-5.5", "gpt-6.1-sol", "gpt-image-2", "messages-only"}, modelIDsForTest(got.Data))
 
-		rec = httptest.NewRecorder()
-		c, _ = gin.CreateTestContext(rec)
-		c.Request = httptest.NewRequest(http.MethodGet, path+"?client_version=0.144.0", nil)
-		setUnifiedAPIKeyForGatewayModelsTest(c)
-		h.Models(c)
+		for _, query := range []string{"?client_version=0.144.0", "?format=codex"} {
+			rec = httptest.NewRecorder()
+			c, _ = gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodGet, path+query, nil)
+			setUnifiedAPIKeyForGatewayModelsTest(c)
+			h.Models(c)
 
-		require.Equal(t, http.StatusOK, rec.Code)
-		var manifest codexModelsResponseForTest
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &manifest))
-		require.Len(t, manifest.Models, 2)
-		require.Equal(t, "claude-opus-4-8", manifest.Models[0].Slug)
-		require.Equal(t, "gpt-6.1-sol", manifest.Models[1].Slug)
-		for _, model := range manifest.Models {
-			require.NotEmpty(t, model.DisplayName)
-			require.NotEmpty(t, model.SupportedReasoningLevels)
-			require.NotEmpty(t, model.InputModalities)
-			require.NotEmpty(t, model.ModelMessages)
-			require.NotEmpty(t, model.TruncationPolicy)
-			require.NotNil(t, model.AvailabilityNUX)
-			require.NotNil(t, model.Upgrade)
+			require.Equal(t, http.StatusOK, rec.Code)
+			var manifest codexModelsResponseForTest
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &manifest))
+			require.Len(t, manifest.Models, 2)
+			require.Equal(t, "claude-opus-4-8", manifest.Models[0].Slug)
+			require.Equal(t, "gpt-6.1-sol", manifest.Models[1].Slug)
+			for _, model := range manifest.Models {
+				require.NotEmpty(t, model.DisplayName)
+				require.NotEmpty(t, model.SupportedReasoningLevels)
+				require.NotEmpty(t, model.InputModalities)
+				require.NotEmpty(t, model.ModelMessages)
+				require.NotEmpty(t, model.TruncationPolicy)
+				require.NotNil(t, model.AvailabilityNUX)
+				require.NotNil(t, model.Upgrade)
+			}
 		}
 	}
 }
@@ -606,7 +608,9 @@ func TestGatewayCodexModels_GeneratedManifestUsesFinalBodyETag(t *testing.T) {
 	second := httptest.NewRecorder()
 	secondContext, _ := gin.CreateTestContext(second)
 	secondContext.Request = httptest.NewRequest(http.MethodGet, "/models?client_version=0.147.0", nil)
-	secondContext.Request.Header.Set("If-None-Match", "W/"+etag)
+	// The generated ETag is weak; its strong form must still revalidate.
+	require.True(t, strings.HasPrefix(etag, "W/"))
+	secondContext.Request.Header.Set("If-None-Match", strings.TrimPrefix(etag, "W/"))
 	secondContext.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{Group: group})
 	h.CodexModels(secondContext)
 

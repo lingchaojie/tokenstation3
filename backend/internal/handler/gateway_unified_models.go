@@ -29,7 +29,7 @@ func (h *GatewayHandler) writeUnifiedModelCatalog(c *gin.Context, apiKey *servic
 		return
 	}
 
-	if c.Query("client_version") != "" {
+	if c.Query("format") == "codex" || c.Query("client_version") != "" {
 		body, err := h.gatewayService.BuildUnifiedCodexModelsManifest(c.Request.Context(), groups)
 		if err != nil {
 			h.errorResponse(c, http.StatusInternalServerError, "internal_error", "failed to load model catalog")

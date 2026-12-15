@@ -379,9 +379,10 @@ func (s *OpenAIGatewayService) forwardOpenAIPassthrough(
 	rejectedFieldRetryState := openAIResponsesRejectedFieldRetryStateForRequest(c, body)
 	var resp *http.Response
 
+	var actualModel string
 requestAttempt:
 	for {
-		actualModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
+		actualModel = strings.TrimSpace(gjson.GetBytes(body, "model").String())
 		if actualModel == "" {
 			actualModel = reqModel
 		}
@@ -500,7 +501,7 @@ requestAttempt:
 	var captureResponseComplete bool
 	if reqStream {
 		stopCompactKeepalive()
-		result, streamErr := s.handleStreamingResponsePassthrough(ctx, resp, c, account, startTime, reqModel, upstreamPassthroughModel)
+		result, streamErr := s.handleStreamingResponsePassthrough(ctx, resp, c, account, startTime, reqModel, actualModel)
 		finishOpenAIHTTPCapture(resp)
 		if streamErr != nil {
 			if retryBody, fallbackModel, retry := s.applyOpenAIPassthroughCompactFallbackFromSignal(
@@ -537,7 +538,7 @@ requestAttempt:
 		clientDisconnect = result.clientDisconnect
 		captureResponseComplete = result.terminalObserved
 	} else {
-		result, err := s.handleNonStreamingResponsePassthrough(ctx, resp, c, account, reqModel, upstreamPassthroughModel, stopCompactKeepalive)
+		result, err := s.handleNonStreamingResponsePassthrough(ctx, resp, c, account, reqModel, actualModel, stopCompactKeepalive)
 		finishOpenAIHTTPCapture(resp)
 		if err != nil {
 			if retryBody, fallbackModel, retry := s.applyOpenAIPassthroughCompactFallbackFromSignal(

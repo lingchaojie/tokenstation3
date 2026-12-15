@@ -29,6 +29,11 @@ var openAITransportFailoverBody = []byte(`{"error":{"type":"upstream_error","mes
 // keeping the ordinary HTTP path here prevents core forwarding from depending
 // on plugin runtime, routes, or configuration.
 func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL string, account *Account) (*http.Response, error) {
+	// Capture and request rewrites use the original JSON. Only the final
+	// replayable request sent to the Codex Responses endpoint uses zstd.
+	if err := applyCodexRequestCompression(request, account); err != nil {
+		return nil, err
+	}
 	return s.httpUpstream.Do(request, proxyURL, account.ID, account.Concurrency)
 }
 
@@ -41,6 +46,7 @@ type upstreamTransportErrorClass struct {
 	// or DNS/routing failure. Such accounts should be temporarily unscheduled
 	// (and alerted on) instead of being repeatedly scheduled into hard failures.
 	Persistent bool
+	ProxyAuth  bool
 }
 
 // persistentUpstreamTransportErrorMarkers are substrings (matched case-insensitively
@@ -49,9 +55,7 @@ type upstreamTransportErrorClass struct {
 // (e.g. we match "connection refused", not "proxyconnect") so that a transient
 // failure of the same operation (a proxy timeout) is NOT misclassified as durable.
 var persistentUpstreamTransportErrorMarkers = []string{
-	"authentication failed",         // SOCKS5 RFC1929 / proxy credentials rejected (expired account)
-	"proxy authentication required", // HTTP proxy 407
-	"connection refused",            // proxy/upstream endpoint down
+	"connection refused", // proxy/upstream endpoint down
 	"no route to host",
 	"network is unreachable",
 	"no such host", // DNS resolution failure (bad/expired proxy hostname)
@@ -91,6 +95,10 @@ func classifyUpstreamTransportError(err error) upstreamTransportErrorClass {
 
 	// — String-marker fallback ————————————————————————————————————————————————
 	msg := strings.ToLower(err.Error())
+	// HTTP 407 and SOCKS5 credential rejection persist across pool members.
+	if strings.Contains(msg, "authentication failed") || strings.Contains(msg, "proxy authentication required") {
+		return upstreamTransportErrorClass{Persistent: true, ProxyAuth: true}
+	}
 	for _, marker := range persistentUpstreamTransportErrorMarkers {
 		if strings.Contains(msg, marker) {
 			return upstreamTransportErrorClass{Persistent: true}
@@ -152,7 +160,10 @@ func (s *OpenAIGatewayService) handleOpenAIUpstreamTransportError(ctx context.Co
 		scheduleOpenCodeGoUsageActivity(s.deferredService, account)
 	}
 
-	if classifyUpstreamTransportError(err).Persistent {
+	// Pool members can recover independently. Reachability errors fail this
+	// attempt over without blocking the entire pool. Proxy auth remains local.
+	fault := classifyUpstreamTransportError(err)
+	if fault.Persistent && (fault.ProxyAuth || !account.IsPoolMode()) {
 		s.tempUnscheduleOpenAITransportError(ctx, account, safeErr)
 	}
 

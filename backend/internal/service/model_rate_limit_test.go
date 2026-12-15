@@ -568,3 +568,27 @@ func TestIsAnthropicFableModel(t *testing.T) {
 	require.False(t, isAnthropicFableModel("claude-sonnet-4-6"))
 	require.False(t, isAnthropicFableModel(""))
 }
+
+func TestOpenAIModelCooldownAliases(t *testing.T) {
+	for _, route := range []struct {
+		name, kind, requested, mapped, cooldown string
+		passthrough                             bool
+	}{
+		{"normalized OAuth mapping", AccountTypeOAuth, "astra-alias", "openai/gpt-6.2-astra", "gpt-6.2-astra", false},
+		{"legacy mapping", AccountTypeOAuth, "astra-alias", "openai/gpt-6.2-astra", "openai/gpt-6.2-astra", false},
+		{"API key passthrough", AccountTypeAPIKey, "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.2-astra", true},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			account := &Account{
+				Platform: PlatformOpenAI, Type: route.kind, Status: StatusActive, Schedulable: true,
+				Credentials: map[string]any{"model_mapping": map[string]any{route.requested: route.mapped, "gpt-5.5": "gpt-5.5"}},
+				Extra:       map[string]any{"openai_passthrough": route.passthrough},
+			}
+			now := time.Now()
+			setAccountModelRateLimitSnapshot(account, route.cooldown, now.Add(time.Minute), "upstream_model_not_found", now)
+			require.False(t, account.IsSchedulableForModel(route.requested))
+			require.Positive(t, account.GetModelRateLimitRemainingTime(route.requested))
+			require.True(t, account.IsSchedulableForModel("gpt-5.5"))
+		})
+	}
+}

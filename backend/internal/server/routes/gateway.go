@@ -71,7 +71,7 @@ func RegisterGatewayRoutes(
 			h.Gateway.Models(c)
 			return
 		}
-		if c.Query("client_version") != "" {
+		if c.Query("format") == "codex" || c.Query("client_version") != "" {
 			codexModelsHandler(c)
 			return
 		}
@@ -192,8 +192,8 @@ func RegisterGatewayRoutes(
 		// locally, and Anthropic-compatible platforms retain their existing path.
 		gateway.POST("/messages/count_tokens", countTokensHandler)
 		// Codex CLI / Codex app refresh their model picker from the provider's
-		// /models endpoint with a client_version query and expect the ChatGPT
-		// Codex manifest format; other clients keep the OpenAI-style list.
+		// /models endpoint with client_version. Downloads request format=codex
+		// to use the gateway's current version. Other clients keep the ordinary list.
 		gateway.GET("/models", modelsHandler)
 		// Single-model discovery never selects the Codex client_version manifest.
 		gateway.GET("/models/:model", h.Gateway.Models)

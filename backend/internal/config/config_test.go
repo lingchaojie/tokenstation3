@@ -2969,3 +2969,22 @@ func TestLoadSimpleModeAutoCreateDefaultGroups(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadUpstreamGzipRequestHosts(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value string
+		want  []string
+	}{
+		{"disabled", "", []string{}},
+		{"trimmed host list", " api.example.com, , *.example.org ,", []string{"api.example.com", "*.example.org"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetViperWithJWTSecret(t)
+			t.Setenv("GATEWAY_UPSTREAM_GZIP_REQUEST_HOSTS", tc.value)
+			cfg, err := Load()
+			require.NoError(t, err)
+			require.Equal(t, tc.want, cfg.Gateway.UpstreamGzipRequestHosts)
+		})
+	}
+}
