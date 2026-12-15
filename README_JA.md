@@ -524,7 +524,7 @@ cd sub2api/deploy
 
 #### 前提条件
 
-- Go 1.27.4+
+- Go 1.27.5+
 - Node.js 22+
 - PostgreSQL 15+
 - Redis 7+
