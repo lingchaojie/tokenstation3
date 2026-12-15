@@ -105,3 +105,23 @@ func TestPassthroughKeepaliveDisabledKeepsWriterUntouched(t *testing.T) {
 	require.False(t, StopOpenAICompactSSEKeepaliveCommitted(c))
 	_ = time.Now
 }
+
+func TestPassthroughErrorAfterSSEKeepaliveUsesFailureEvent(t *testing.T) {
+	for _, write := range []func(*gin.Context){
+		func(c *gin.Context) { writeOpenAIPassthroughErrorEnvelope(c, 400, nil, "redacted") },
+		func(c *gin.Context) {
+			writeOpenAIPassthroughStructuredErrorEnvelope(c, 400, nil, []byte(`{"error":{"code":"bad_input"}}`), nil, "invalid_request_error", "redacted", "")
+		},
+		func(c *gin.Context) { writeOpenAIStreamRuleError(c, 400, "invalid_request_error", "redacted") },
+	} {
+		c, rec := newPassthroughKeepaliveTestContext(t)
+		stop := startOpenAISSEKeepalive(c, time.Hour)
+		require.True(t, c.MustGet(openAICompactSSEKeepaliveKey).(*openAICompactSSEKeepalive).beat())
+		stop()
+		write(c)
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.True(t, strings.HasPrefix(rec.Body.String(), ": keepalive\n\nevent: response.failed\ndata: "))
+		require.Contains(t, rec.Body.String(), `"message":"redacted"`)
+		require.Equal(t, 1, strings.Count(rec.Body.String(), "event: response.failed"))
+	}
+}

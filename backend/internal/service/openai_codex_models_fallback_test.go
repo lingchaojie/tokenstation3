@@ -216,3 +216,11 @@ func TestBuildLocalCodexModelsFallbackManifestSupportsETagRevalidation(t *testin
 	require.Nil(t, second.Body)
 	require.Equal(t, first.ETag, second.ETag)
 }
+
+func TestCodexFallbackWildcardMappingDoesNotPublishUnsupportedModels(t *testing.T) {
+	accounts := []Account{newCodexFallbackAPIKeyAccount(map[string]any{"custom-*": "relay"})}
+	for _, enabled := range []bool{false, true} {
+		group := &Group{ID: 7, Platform: PlatformOpenAI, ModelsListConfig: GroupModelsListConfig{Enabled: enabled, Models: []string{"gpt-*"}}}
+		require.Empty(t, localCodexFallbackModelIDs(group, accounts))
+	}
+}

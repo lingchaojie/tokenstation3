@@ -86,7 +86,7 @@ func localCodexFallbackModelIDs(group *Group, accounts []Account) []string {
 			// unmapped models.
 			modelIDs = supplementUnmappedOpenAIModels(accounts, openAIConfiguredCodexModelIDs(accounts))
 			if len(modelIDs) == 0 {
-				modelIDs = openai.DefaultModelIDs()
+				modelIDs = supportedCodexFallbackDefaults(accounts)
 			}
 		}
 	}
@@ -94,9 +94,26 @@ func localCodexFallbackModelIDs(group *Group, accounts []Account) []string {
 		modelIDs = openAIConfiguredCodexModelIDs(accounts)
 	}
 	if len(modelIDs) == 0 {
-		modelIDs = openai.DefaultModelIDs()
+		modelIDs = supportedCodexFallbackDefaults(accounts)
 	}
 	return FilterCodexModelIDsForGroup(filterRetiredOpenAIModelIDs(accounts, modelIDs), group)
+}
+
+func supportedCodexFallbackDefaults(accounts []Account) []string {
+	defaults := openai.DefaultModelIDs()
+	if len(accounts) == 0 {
+		return defaults
+	}
+	supported := make([]string, 0, len(defaults))
+	for _, id := range defaults {
+		for i := range accounts {
+			if accounts[i].IsOpenAI() && accounts[i].IsModelSupported(id) {
+				supported = append(supported, id)
+				break
+			}
+		}
+	}
+	return supported
 }
 
 func groupModelsListHasWildcard(models []string) bool {

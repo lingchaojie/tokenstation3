@@ -247,7 +247,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		// 帧内重复字段会让这里 gjson 读到的首个值与后续重编码/上游读到的值分叉
 		// （GHSA-p3r4-jcm3-2hph），在读取任何字段之前拒绝。
 		if field, conflict := requestmodel.ConflictingField("application/json", trimmed); conflict {
-			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, fmt.Sprintf("websocket request payload declares field %.64q more than once", field), nil)
+			return openAIWSClientPayload{}, NewOpenAIWSLocalCloseError(coderws.StatusPolicyViolation, fmt.Sprintf("websocket request payload declares field %.64q more than once", field), nil)
 		}
 
 		values := gjson.GetManyBytes(trimmed, "type", "model", "prompt_cache_key", "previous_response_id")
@@ -277,7 +277,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		}
 		requestedReasoningEffort := CanonicalRequestedReasoningEffort(normalized, strings.TrimSpace(values[1].String()))
 		if next, policyErr := applyOpenAIWSReasoningEffortPolicy(normalized, hooks); policyErr != nil {
-			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, policyErr.Error(), policyErr)
+			return openAIWSClientPayload{}, NewOpenAIWSLocalCloseError(coderws.StatusPolicyViolation, policyErr.Error(), policyErr)
 		} else {
 			normalized = next
 		}
@@ -436,7 +436,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			normalized = next
 		}
 		if next, policyErr := enforceOpenAIWSGPT63PersistentCeiling(normalized, upstreamModel, hooks); policyErr != nil {
-			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, policyErr.Error(), policyErr)
+			return openAIWSClientPayload{}, NewOpenAIWSLocalCloseError(coderws.StatusPolicyViolation, policyErr.Error(), policyErr)
 		} else {
 			normalized = next
 		}
@@ -531,7 +531,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		writeCtx, cancel := newOpenAIWSDownstreamWriteContext(ctx, hooks, s.openAIWSWriteTimeout())
 		defer cancel()
 		message = restoreCodexToolNamesFromContext(c, message)
-		message = rewriteCodexResponseMetadataModelsETag(getOpenAIGroupIDFromContext(c), message)
+		message = rewriteCodexResponseMetadataModelsETag(codexMetadataGroupID(c), message)
 		return clientConn.Write(writeCtx, coderws.MessageText, message)
 	}
 
@@ -728,7 +728,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 						return getErr == nil && boundAccountID == account.ID
 					}()
 				if !resolvedInConnection && !resolvedBoundAPIKey && (account == nil || account.Platform != PlatformGrok) {
-					return NewOpenAIWSClientCloseError(
+					return NewOpenAIWSLocalCloseError(
 						coderws.StatusPolicyViolation,
 						"previous_response_id cannot be resolved on this connection; resend full input without previous_response_id",
 						nil,

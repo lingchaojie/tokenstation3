@@ -85,6 +85,7 @@ func wrapOpenAIWSFallback(reason string, err error) error {
 
 // OpenAIWSClientCloseError 表示应以指定 WebSocket close code 主动关闭客户端连接的错误。
 type OpenAIWSClientCloseError struct {
+	local      bool
 	statusCode coderws.StatusCode
 	reason     string
 	err        error
@@ -199,6 +200,17 @@ func isOpenAIWSIngressPreviousResponseNotFound(err error) bool {
 		return false
 	}
 	return !turnErr.wroteDownstream
+}
+
+// NewOpenAIWSLocalCloseError marks a local request or concurrency rejection
+// that provides no signal about upstream account health.
+func NewOpenAIWSLocalCloseError(statusCode coderws.StatusCode, reason string, err error) error {
+	return &OpenAIWSClientCloseError{statusCode: statusCode, reason: strings.TrimSpace(reason), err: err, local: true}
+}
+
+func IsOpenAIWSLocalCloseError(err error) bool {
+	var closeErr *OpenAIWSClientCloseError
+	return errors.As(err, &closeErr) && closeErr != nil && closeErr.local
 }
 
 // NewOpenAIWSClientCloseError 创建一个客户端 WS 关闭错误。

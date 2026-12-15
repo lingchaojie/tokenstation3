@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -107,29 +108,33 @@ func (r *countingCaptureResponseReader) Read(p []byte) (int, error) {
 func (*countingCaptureResponseReader) Close() error { return nil }
 
 func TestCaptureDrainTimeoutTracksProviderByteActivity(t *testing.T) {
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	beginCaptureAttempt(c)
-	request := httptest.NewRequest(http.MethodPost, "https://provider.test/v1/messages", nil)
-	setCaptureUpstreamRequest(c, request, 1<<20)
-	raw := &slowCaptureTailReader{
-		chunks: [][]byte{[]byte("tool"), []byte("a"), []byte("b"), []byte("c"), []byte("d"), []byte("e")},
-		delay:  10 * time.Millisecond,
-		closed: make(chan struct{}),
-	}
-	resp := &http.Response{StatusCode: http.StatusOK, Body: raw, Request: request}
-	finish := beginCaptureResponse(c, resp, true, 1<<20)
-	prefix := make([]byte, 4)
-	_, err := io.ReadFull(resp.Body, prefix)
-	require.NoError(t, err)
-	require.Equal(t, []byte("tool"), prefix)
+	// Keep the 10ms provider cadence and 15ms inactivity deadline independent
+	// of host scheduling pauses under concurrent builds.
+	synctest.Test(t, func(t *testing.T) {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		beginCaptureAttempt(c)
+		request := httptest.NewRequest(http.MethodPost, "https://provider.test/v1/messages", nil)
+		setCaptureUpstreamRequest(c, request, 1<<20)
+		raw := &slowCaptureTailReader{
+			chunks: [][]byte{[]byte("tool"), []byte("a"), []byte("b"), []byte("c"), []byte("d"), []byte("e")},
+			delay:  10 * time.Millisecond,
+			closed: make(chan struct{}),
+		}
+		resp := &http.Response{StatusCode: http.StatusOK, Body: raw, Request: request}
+		finish := beginCaptureResponse(c, resp, true, 1<<20)
+		prefix := make([]byte, 4)
+		_, err := io.ReadFull(resp.Body, prefix)
+		require.NoError(t, err)
+		require.Equal(t, []byte("tool"), prefix)
 
-	drainCaptureResponseRemainderBounded(context.Background(), resp.Body, 15*time.Millisecond)
-	finish()
+		drainCaptureResponseRemainderBounded(context.Background(), resp.Body, 15*time.Millisecond)
+		finish()
 
-	capture, ok := takeCaptureResult(c)
-	require.True(t, ok)
-	require.Equal(t, []byte("toolabcde"), capture.Response)
-	require.False(t, capture.ResponseTruncated)
+		capture, ok := takeCaptureResult(c)
+		require.True(t, ok)
+		require.Equal(t, []byte("toolabcde"), capture.Response)
+		require.False(t, capture.ResponseTruncated)
+	})
 }
 
 func TestReadUpstreamResponseBodyDrainsCapturePastSmallerFunctionalLimit(t *testing.T) {

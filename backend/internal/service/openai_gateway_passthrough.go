@@ -897,6 +897,18 @@ func writeSanitizedOpenAIPassthroughError(c *gin.Context, upstreamStatus int, up
 	writeOpenAIPassthroughErrorEnvelope(c, downstreamStatus, upstreamHeaders, message)
 }
 
+// The first attempt may have committed a regular Responses stream with only
+// SSE comments. A later attempt must still end that stream with an SSE event.
+func writeOpenAIStreamRuleError(c *gin.Context, status int, errType, message string) {
+	MarkResponseCommitted(c)
+	if StopOpenAICompactSSEKeepaliveCommitted(c) {
+		writeOpenAICompactSSEFailureMessage(c, status, errType, message)
+		return
+	}
+	c.Writer.Header().Set("Content-Type", "application/json; charset=utf-8")
+	c.JSON(status, gin.H{"error": gin.H{"type": errType, "message": message}})
+}
+
 // writeOpenAIPassthroughErrorEnvelope 以本地 JSON 信封 + 净化后的头策略写出
 // 错误响应；message 由调用方决定（净化通用文案或脱敏后的上游消息）。
 func writeOpenAIPassthroughErrorEnvelope(c *gin.Context, downstreamStatus int, upstreamHeaders http.Header, message string) {
@@ -909,6 +921,10 @@ func writeOpenAIPassthroughErrorEnvelope(c *gin.Context, downstreamStatus int, u
 			"message": message,
 		},
 	})
+	if (downstreamStatus < 200 || downstreamStatus >= 300) && StopOpenAICompactSSEKeepaliveCommitted(c) {
+		writeOpenAICompactSSEFailureMessage(c, downstreamStatus, "upstream_error", message)
+		return
+	}
 	if writeOpenAICompactSSEBridge(c, downstreamStatus, body) {
 		return
 	}
@@ -1065,7 +1081,7 @@ func writeOpenAIPassthroughStructuredErrorEnvelope(
 	// 回传。通用桥接会把 code 固定为 upstream_error，这里直接带上结构化 code，
 	// 否则本函数要保留的 error.code 恰好在 compact 流上丢失。
 	if (downstreamStatus < 200 || downstreamStatus >= 300) &&
-		openAICompactClientWantsStream(c) && StopOpenAICompactSSEKeepaliveCommitted(c) {
+		StopOpenAICompactSSEKeepaliveCommitted(c) {
 		writeOpenAICompactSSEFailureWithCode(c, downstreamStatus, code, message)
 		return
 	}
@@ -2677,9 +2693,7 @@ scanLoop:
 				if !outputStarted && !cyberHit && !sawBareError {
 					if status, errType, errMsg, matched := applyOpenAIStreamFailedErrorPassthroughRule(c, account.Platform, dataBytes, failedMessage); matched {
 						s.recordOpenAIStreamUpstreamError(c, account, true, upstreamRequestID, "http_error", dataBytes, failedMessage)
-						MarkResponseCommitted(c)
-						c.Writer.Header().Set("Content-Type", "application/json; charset=utf-8")
-						c.JSON(status, gin.H{"error": gin.H{"type": errType, "message": errMsg}})
+						writeOpenAIStreamRuleError(c, status, errType, errMsg)
 						return resultWithUsage(), fmt.Errorf("upstream response failed: passthrough rule matched message=%s", errMsg)
 					}
 				}

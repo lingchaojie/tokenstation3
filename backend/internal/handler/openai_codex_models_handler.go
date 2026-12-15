@@ -174,6 +174,12 @@ func (h *OpenAIGatewayHandler) CodexModels(c *gin.Context) {
 	}
 }
 
+// The error may contain an upstream URL or response body. Keep only the
+// gateway's status and reason in request logs.
+func codexFallbackErrorFields(err error) []zap.Field {
+	return []zap.Field{zap.Int("upstream_status", infraerrors.Code(err)), zap.String("upstream_reason", infraerrors.Reason(err))}
+}
+
 // writeLocalCodexModelsFallback writes a locally generated Codex manifest when
 // the selected upstreams cannot serve /models. It reports false when the local
 // model list is empty so the caller can preserve the original upstream error.
@@ -192,7 +198,7 @@ func (h *OpenAIGatewayHandler) writeLocalCodexModelsFallback(c *gin.Context, gro
 		c.GetHeader("If-None-Match"),
 	)
 	if err != nil {
-		reqLog.Warn("openai.codex_models_local_fallback_failed", zap.Error(err), zap.NamedError("upstream_error", upstreamErr))
+		reqLog.Warn("openai.codex_models_local_fallback_failed", append(codexFallbackErrorFields(upstreamErr), zap.String("fallback_reason", infraerrors.Reason(err)))...)
 		return false
 	}
 	if !configured || manifest == nil {
@@ -200,7 +206,7 @@ func (h *OpenAIGatewayHandler) writeLocalCodexModelsFallback(c *gin.Context, gro
 	}
 	// The client gets a 200, so this is the only signal that the upstream
 	// /models endpoint is unusable for the group.
-	reqLog.Warn("openai.codex_models_local_fallback_served", zap.NamedError("upstream_error", upstreamErr))
+	reqLog.Warn("openai.codex_models_local_fallback_served", codexFallbackErrorFields(upstreamErr)...)
 	h.writeCodexModelsResponse(c, group, manifest)
 	return true
 }

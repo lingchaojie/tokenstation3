@@ -17,7 +17,7 @@ import (
 
 // runCodexMetadataWSTurn relays one upstream turn to a WebSocket client and
 // returns the events the client received up to response.completed.
-func runCodexMetadataWSTurn(t *testing.T, passthrough bool, groupID int64, upstreamEvents [][]byte) [][]byte {
+func runCodexMetadataWSTurn(t *testing.T, passthrough bool, groupID int64, upstreamEvents [][]byte, auto ...bool) [][]byte {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 
@@ -78,7 +78,11 @@ func runCodexMetadataWSTurn(t *testing.T, passthrough bool, groupID int64, upstr
 
 		ginCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
 		ginCtx.Request = r.Clone(r.Context())
-		ginCtx.Set("api_key", &APIKey{GroupID: &groupID})
+		key := &APIKey{GroupID: &groupID}
+		if len(auto) > 0 && auto[0] {
+			key.GroupBindingMode = APIKeyGroupBindingModeAuto
+		}
+		ginCtx.Set("api_key", key)
 
 		readCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		_, firstMessage, readErr := conn.Read(readCtx)
@@ -153,6 +157,13 @@ func TestCodexResponseMetadataModelsETagIsTranslatedOverWebSocket(t *testing.T) 
 			metadata := codexMetadataEvent(t, events)
 			require.Equal(t, `W/"gateway-manifest"`, gjson.GetBytes(metadata, "headers.x-models-etag").String())
 			require.Equal(t, "kept", gjson.GetBytes(metadata, "headers.x-codex-other").String())
+			unified := runCodexMetadataWSTurn(t, tc.passthrough, tc.groupID, [][]byte{
+				[]byte(`{"type":"codex.response.metadata","headers":{"x-models-etag":"W/\"upstream-catalog\""}}`),
+				[]byte(`{"type":"response.completed","response":{"id":"resp_auto","model":"gpt-5.1","usage":{"input_tokens":1,"output_tokens":1}}}`),
+			}, true)
+			require.False(t, gjson.GetBytes(codexMetadataEvent(t, unified), "headers.x-models-etag").Exists())
+			_, ok := codexModelsETags.lookup(tc.groupID, `W/"upstream-catalog"`, time.Now())
+			require.True(t, ok)
 		})
 	}
 }

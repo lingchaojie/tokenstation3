@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -188,6 +189,18 @@ func (s *OpenAIGatewayService) RecordCodexModelsManifestETag(groupID int64, mani
 		return
 	}
 	codexModelsETags.record(groupID, upstreamETags, manifest.ETag, time.Now())
+}
+
+// Automatic keys see a unified catalog, not the effective scheduling group's
+// manifest. Suppress its per-group ETag without invalidating static clients.
+func codexMetadataGroupID(c *gin.Context) int64 {
+	if c == nil {
+		return 0
+	}
+	if key := getAPIKeyFromContext(c); key != nil && key.GroupBindingMode == APIKeyGroupBindingModeAuto {
+		return 0
+	}
+	return getOpenAIGroupIDFromContext(c)
 }
 
 // rewriteCodexResponseMetadataModelsETag translates the x-models-etag header of
