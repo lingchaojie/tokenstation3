@@ -717,6 +717,7 @@ func TestWSResponseCreate_IngressBlockSendsErrorEventAndSkipsUpstream(t *testing
 		require.Error(t, serverErr)
 		var closeErr *OpenAIWSClientCloseError
 		require.True(t, errors.As(serverErr, &closeErr), "block 应返回 OpenAIWSClientCloseError，得到 %T: %v", serverErr, serverErr)
+		require.True(t, IsOpenAIWSLocalCloseError(serverErr))
 		require.Equal(t, coderws.StatusPolicyViolation, closeErr.StatusCode())
 	case <-time.After(5 * time.Second):
 		t.Fatal("等待 ingress 关闭超时")
@@ -1281,4 +1282,19 @@ func TestWSResponseCreate_GroupForceUltrafast(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, blocked)
 	})
+}
+
+func TestGPT63PassthroughUltraFastRejectionIsLocal(t *testing.T) {
+	svc := &OpenAIGatewayService{}
+	account := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
+	frame := []byte(`{"type":"response.create","model":"gpt-6.3-astra","service_tier":"ultrafast"}`)
+	conn := &openAIWSPolicyEnforcingFrameConn{
+		inner: &fakePassthroughFrameConn{reads: [][]byte{frame}},
+		filter: func(_ coderws.MessageType, payload []byte) ([]byte, *OpenAIFastBlockedError, error) {
+			return svc.applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-6.3-astra", payload)
+		},
+	}
+	_, _, err := conn.ReadFrame(context.Background())
+	require.True(t, IsOpenAIWSLocalCloseError(err))
+	require.ErrorAs(t, err, new(*OpenAIFastBlockedError))
 }

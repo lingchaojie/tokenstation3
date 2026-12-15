@@ -125,3 +125,28 @@ func TestPassthroughErrorAfterSSEKeepaliveUsesFailureEvent(t *testing.T) {
 		require.Equal(t, 1, strings.Count(rec.Body.String(), "event: response.failed"))
 	}
 }
+
+func TestOpenAIErrorAfterSlotWaitPingUsesFailureEvent(t *testing.T) {
+	for _, write := range []func(*gin.Context){
+		func(c *gin.Context) {
+			writeOpenAIFastPolicyBlockedResponse(c, &OpenAIFastBlockedError{Message: "denied"})
+		},
+		func(c *gin.Context) { writeOpenAIPassthroughErrorEnvelope(c, 400, nil, "denied") },
+		func(c *gin.Context) {
+			writeOpenAIPassthroughStructuredErrorEnvelope(c, 400, nil, []byte(`{"error":{"code":"bad_input"}}`), nil, "invalid_request_error", "denied", "")
+		},
+		func(c *gin.Context) { writeOpenAIStreamRuleError(c, 400, "invalid_request_error", "denied") },
+	} {
+		c, rec := newPassthroughKeepaliveTestContext(t)
+		c.Header("Content-Type", "text/event-stream; charset=utf-8")
+		n, err := c.Writer.Write([]byte(": ping\n\n"))
+		require.NoError(t, err)
+		RecordOpenAIStreamKeepaliveBytes(c, n)
+		c.Writer.Flush()
+		write(c)
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.True(t, strings.HasPrefix(rec.Body.String(), ": ping\n\nevent: response.failed\ndata: "))
+		require.Contains(t, rec.Body.String(), `"message":"denied"`)
+		require.Equal(t, 1, strings.Count(rec.Body.String(), "event: response.failed"))
+	}
+}

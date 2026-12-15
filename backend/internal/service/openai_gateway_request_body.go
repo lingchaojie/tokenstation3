@@ -2380,6 +2380,13 @@ func (s *OpenAIGatewayService) applyOpenAIFastPolicyToBody(ctx context.Context, 
 	}
 }
 
+// Header access stops a live heartbeat. Stop it explicitly before checking
+// whether the slot queue or a previous attempt already started an SSE stream.
+func openAIErrorRequiresSSE(c *gin.Context) bool {
+	return StopOpenAICompactSSEKeepaliveCommitted(c) ||
+		(c != nil && c.Writer != nil && c.Writer.Written() && strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream"))
+}
+
 // writeOpenAIFastPolicyBlockedResponse writes a 403 JSON response for a
 // request blocked by the OpenAI fast policy.
 func writeOpenAIFastPolicyBlockedResponse(c *gin.Context, err *OpenAIFastBlockedError) {
@@ -2390,7 +2397,7 @@ func writeOpenAIFastPolicyBlockedResponse(c *gin.Context, err *OpenAIFastBlocked
 	// body-signal compact 心跳可能已把响应头提交为 200（长排队后才进入
 	// Forward），此时以 response.failed 终止事件回传；未提交时先停拍再写
 	// JSON，保持原状态码语义（#3887）。
-	if StopOpenAICompactSSEKeepaliveCommitted(c) {
+	if openAIErrorRequiresSSE(c) {
 		writeOpenAICompactSSEFailureMessage(c, http.StatusForbidden, "permission_error", err.Message)
 		return
 	}
@@ -2412,8 +2419,7 @@ func writeOpenAIReasoningEffortPolicyDeniedResponse(c *gin.Context, err error) {
 	}
 	MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
 	MarkResponseCommitted(c)
-	if StopOpenAICompactSSEKeepaliveCommitted(c) ||
-		(c.Writer != nil && c.Writer.Written() && strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream")) {
+	if openAIErrorRequiresSSE(c) {
 		writeOpenAICompactSSEFailureMessage(c, http.StatusForbidden, "permission_error", err.Error())
 		return
 	}

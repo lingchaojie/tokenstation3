@@ -63,7 +63,12 @@ func (u *wsReplayFailoverUpstream) DoWithTLS(req *http.Request, proxyURL string,
 	return u.Do(req, proxyURL, accountID, accountConcurrency)
 }
 
-func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuationIsNotRejected(t *testing.T) {
+func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuation(t *testing.T) {
+	t.Run("complete local history replays on replacement", func(t *testing.T) { runCurrentTurnReplay(t, false) })
+	t.Run("opaque parent stays with owning account", func(t *testing.T) { runCurrentTurnReplay(t, true) })
+}
+
+func runCurrentTurnReplay(t *testing.T, reconnect bool) {
 	gin.SetMode(gin.TestMode)
 	upstream := &wsReplayFailoverUpstream{calls: map[int64]int{}, bodies: map[int64][][]byte{}}
 
@@ -178,25 +183,40 @@ func TestOpenAIResponsesWebSocket_CurrentTurnReplayAfterContinuationIsNotRejecte
 	msg, err := readUntilTerminal(c1)
 	require.NoError(t, err)
 	require.Equal(t, "resp_f1_seed", gjson.GetBytes(msg, "response.id").String(), string(msg))
-	require.NoError(t, c1.Close(coderws.StatusNormalClosure, "done"))
-
-	// Continuation connection: first frame continues resp_f1_seed (sticky hit 9921).
-	c2 := dial()
+	c2 := c1
+	if reconnect {
+		require.NoError(t, c1.Close(coderws.StatusNormalClosure, "done"))
+		c2 = dial()
+	}
 	defer func() { _ = c2.CloseNow() }()
 	write(c2, `{"type":"response.create","model":"gpt-5.1","previous_response_id":"resp_f1_seed","input":[{"type":"message","role":"user","content":"turn1"}]}`)
 	msg, err = readUntilTerminal(c2)
 	require.NoError(t, err)
 	require.Equal(t, "resp_f1_turn1", gjson.GetBytes(msg, "response.id").String(), string(msg))
 
-	// Turn 2 fails on 9921 with 429 -> current-turn failover replay on 9922.
+	// Only a complete copy of the seed is safe to replay on another account after a 429.
 	write(c2, `{"type":"response.create","model":"gpt-5.1","previous_response_id":"resp_f1_turn1","input":[{"type":"message","role":"user","content":"turn2"}]}`)
 	msg, err = readUntilTerminal(c2)
-	require.NoError(t, err, "connection closed instead of replaying on replacement account")
+	if reconnect {
+		require.Equal(t, coderws.StatusTryAgainLater, coderws.CloseStatus(err))
+		upstream.mu.Lock()
+		defer upstream.mu.Unlock()
+		require.Empty(t, upstream.bodies[9922])
+		require.Len(t, upstream.bodies[9921], 3)
+		require.Equal(t, "resp_f1_seed", gjson.GetBytes(upstream.bodies[9921][1], "previous_response_id").String())
+		require.Equal(t, "resp_f1_turn1", gjson.GetBytes(upstream.bodies[9921][2], "previous_response_id").String())
+		return
+	}
+	require.NoError(t, err, "complete local history should replay on a replacement account")
 	require.Equal(t, "response.completed", gjson.GetBytes(msg, "type").String(), string(msg))
 	require.Equal(t, "resp_f1_replayed", gjson.GetBytes(msg, "response.id").String())
 
 	upstream.mu.Lock()
 	defer upstream.mu.Unlock()
 	require.Len(t, upstream.bodies[9922], 1)
+	replay := gjson.GetBytes(upstream.bodies[9922][0], "input")
+	require.Contains(t, replay.Raw, "ok-resp_f1_seed")
+	require.Contains(t, replay.Raw, "ok-resp_f1_turn1")
+	require.Contains(t, replay.Raw, "turn2")
 	require.False(t, gjson.GetBytes(upstream.bodies[9922][0], "previous_response_id").Exists())
 }
