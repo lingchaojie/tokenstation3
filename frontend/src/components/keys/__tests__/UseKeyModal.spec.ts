@@ -1009,7 +1009,7 @@ describe('UseKeyModal', () => {
     expect(config.providers[provider].models[defaultID].capabilities).toEqual({
       tools: true, input: ['text', 'image'], reasoning: { supported: true, effort: ['high'] }
     })
-    expect(fetchMock).toHaveBeenCalledWith('https://example.com/v1/models?client_version=0.174.0', expect.objectContaining({
+    expect(fetchMock).toHaveBeenCalledWith('https://example.com/v1/models?format=codex', expect.objectContaining({
       headers: expect.objectContaining({ Authorization: 'Bearer sk-test' })
     }))
   })
@@ -1033,7 +1033,7 @@ describe('UseKeyModal', () => {
     expect(wrapper.text()).not.toContain('sk-first')
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(fetchMock).toHaveBeenLastCalledWith(
-      'https://new-gateway.example.com/v1/models?client_version=0.174.0',
+      'https://new-gateway.example.com/v1/models?format=codex',
       expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer sk-second' }) })
     )
   })

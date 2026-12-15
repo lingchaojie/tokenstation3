@@ -838,6 +838,40 @@
         </div>
       </div>
 
+      <!-- 账号级自动停调阈值覆盖（可选）：未勾选时跟随系统平台阈值，100 表示禁用 -->
+      <div
+        v-if="supportsCreateSchedulingThresholdOverride"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+        data-testid="create-account-scheduling-threshold"
+      >
+        <div class="mb-2 flex items-center justify-between">
+          <div>
+            <label class="input-label mb-0">{{ t('admin.accounts.accountSchedulingThresholdOverride') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.cnProviders.schedulingThresholdCreateHint') }}
+            </p>
+          </div>
+          <input
+            v-model="createSchedulingThresholdOverrideEnabled"
+            data-testid="create-account-scheduling-threshold-enabled"
+            type="checkbox"
+            class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+        </div>
+        <div v-if="createSchedulingThresholdOverrideEnabled">
+          <label class="input-label">{{ t('admin.accounts.accountSchedulingThresholdOverrideValue') }}</label>
+          <input
+            v-model.number="createSchedulingThresholdOverrideValue"
+            data-testid="create-account-scheduling-threshold-value"
+            type="number"
+            min="1"
+            max="100"
+            class="input"
+          />
+          <p class="input-hint">{{ t('admin.accounts.accountSchedulingThresholdOverrideDisabledHint') }}</p>
+        </div>
+      </div>
+
       <!-- Account Mode Selection (providers using the generic form) -->
       <div v-if="isGenericMultiProtocolPlatform && genericAccountModes.length > 1" data-testid="generic-account-mode">
         <label class="input-label">{{ t('admin.accounts.cnProviders.accountMode.title') }}</label>
@@ -3859,6 +3893,38 @@
         </div>
       </div>
 
+      <div
+        v-if="form.platform === 'openai' && accountCategory === 'oauth-based'"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="flex items-center justify-between">
+          <div>
+            <label class="input-label mb-0">{{ t('admin.accounts.openai.codexRequestCompression') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.openai.codexRequestCompressionDesc') }}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            data-testid="create-codex-request-compression-toggle"
+            :aria-checked="codexRequestCompressionEnabled"
+            @click="codexRequestCompressionEnabled = !codexRequestCompressionEnabled"
+            :class="[
+              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+              codexRequestCompressionEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
+            ]"
+          >
+            <span
+              :class="[
+                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                codexRequestCompressionEnabled ? 'translate-x-5' : 'translate-x-0'
+              ]"
+            />
+          </button>
+        </div>
+      </div>
+
       <!-- Codex 指纹收敛模式（仅 OpenAI OAuth） -->
       <div
         v-if="form.platform === 'openai' && accountCategory === 'oauth-based'"
@@ -4594,6 +4660,7 @@ import {
   isValidWildcardPattern
 } from '@/composables/useModelWhitelist'
 import { adminAPI } from '@/api/admin'
+import { SCHEDULING_THRESHOLD_PLATFORMS } from '@/api/admin/settings'
 import { useQuotaNotifyState } from '@/composables/useQuotaNotifyState'
 import {
   useAccountOAuth,
@@ -4930,6 +4997,28 @@ const isGenericMultiProtocolPlatform = computed(
 const extraMultiProtocolPlatforms = computed(() =>
   listPlatforms().filter(spec => !!spec.multi_protocol && !isCNProviderPlatform(spec.id) && spec.id !== 'opencode_go')
 )
+// 账号级自动停调阈值覆盖（创建时可选）：写入 credentials.account_scheduling_threshold。
+// 仅对后端白名单平台显示；未勾选时跟随系统平台阈值。
+const ACCOUNT_SCHEDULING_THRESHOLD_CREDENTIAL_KEY = 'account_scheduling_threshold'
+const createSchedulingThresholdOverrideEnabled = ref(false)
+const createSchedulingThresholdOverrideValue = ref(100)
+// handleSubmit 中走到通用 apikey 创建分支的条件：其余分支（OAuth 流程、Bedrock、
+// Antigravity upstream、service_account）都会先行返回，不会写入阈值。
+const submitsViaGenericApiKeyPath = computed(
+  () =>
+    !isOAuthFlow.value &&
+    !(form.platform === 'anthropic' && accountCategory.value === 'bedrock') &&
+    !(form.platform === 'antigravity' && antigravityAccountType.value === 'upstream') &&
+    !(
+      (form.platform === 'gemini' || form.platform === 'anthropic') &&
+      accountCategory.value === 'service_account'
+    )
+)
+const supportsCreateSchedulingThresholdOverride = computed(
+  () =>
+    (SCHEDULING_THRESHOLD_PLATFORMS as readonly string[]).includes(form.platform) &&
+    submitsViaGenericApiKeyPath.value
+)
 const genericAccountModes = computed(() => providerAccountModes(form.platform))
 // 按模型分流的供应商（OpenCode 等）：adaptive 账号携带 protocol_rules。
 const routesByModel = computed(() => providerRoutesByModel(form.platform))
@@ -5218,6 +5307,7 @@ const openaiOAuthResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF
 const openaiAPIKeyResponsesWebSocketV2Mode = ref<OpenAIWSMode>(OPENAI_WS_MODE_OFF)
 const codexCLIOnlyEnabled = ref(false)
 const codexCLIOnlyAppServerEnabled = ref(false)
+const codexRequestCompressionEnabled = ref(false)
 type CodexFingerprintMode = 'off' | 'device' | 'session' | 'full'
 const codexFingerprintMode = ref<CodexFingerprintMode>('off')
 const codexFingerprintModeOptions = computed(() => [
@@ -5877,6 +5967,7 @@ watch(
       openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
       codexCLIOnlyEnabled.value = false
       codexCLIOnlyAppServerEnabled.value = false
+      codexRequestCompressionEnabled.value = false
     }
     if (newPlatform !== 'anthropic') {
       anthropicPassthroughEnabled.value = false
@@ -5909,6 +6000,7 @@ watch(
     if (platform === 'openai' && category !== 'oauth-based') {
       codexCLIOnlyEnabled.value = false
       codexCLIOnlyAppServerEnabled.value = false
+      codexRequestCompressionEnabled.value = false
     }
     if (platform !== 'anthropic' || category !== 'apikey') {
       anthropicPassthroughEnabled.value = false
@@ -6333,6 +6425,8 @@ const resetForm = () => {
   resetKiroOAuthLocalState()
   upstreamRequestIdHeader.value = ''
   upstreamBillingAutoProbeEnabled.value = true
+  createSchedulingThresholdOverrideEnabled.value = false
+  createSchedulingThresholdOverrideValue.value = 100
   editQuotaLimit.value = null
   editQuotaDailyLimit.value = null
   editQuotaWeeklyLimit.value = null
@@ -6378,6 +6472,7 @@ const resetForm = () => {
   openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
   codexCLIOnlyEnabled.value = false
   codexCLIOnlyAppServerEnabled.value = false
+  codexRequestCompressionEnabled.value = false
   codexFingerprintMode.value = 'off'
   anthropicPassthroughEnabled.value = false
   anthropicAPIKeyAuthScheme.value = 'x_api_key'
@@ -6485,6 +6580,11 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
     extra.codex_cli_only_allow_app_server = true
   } else {
     delete extra.codex_cli_only_allow_app_server
+  }
+  if (accountCategory.value === 'oauth-based' && codexRequestCompressionEnabled.value) {
+    extra.codex_request_compression = true
+  } else {
+    delete extra.codex_request_compression
   }
   // 收敛是显式 opt-in：off 即默认值，不落键；device/session/full 必须显式写入，
   // 否则管理员的选择会被当成默认而丢失（#5610）。
@@ -6978,6 +7078,17 @@ const handleSubmit = async () => {
     if (providerRoutesByModel(form.platform)) {
       applyOpenCodeGoProtocolRules(credentials, openCodeGoProtocolRules.value, 'create')
     }
+  }
+
+  // 账号级自动停调阈值覆盖：仅白名单平台、勾选且值在 1..100 时写入
+  // （100 = 禁用当前账号自动停调，不写则跟随系统平台阈值）。
+  if (
+    supportsCreateSchedulingThresholdOverride.value &&
+    createSchedulingThresholdOverrideEnabled.value
+  ) {
+    const numeric = Math.trunc(Number(createSchedulingThresholdOverrideValue.value) || 100)
+    const clamped = Math.min(100, Math.max(1, numeric))
+    credentials[ACCOUNT_SCHEDULING_THRESHOLD_CREDENTIAL_KEY] = clamped
   }
 
   // Add model mapping if configured（OpenAI 开启自动透传时不应用）

@@ -14,13 +14,15 @@ export interface CodexModelsManifestResult {
   models: CodexManifestModel[]
 }
 
-const DEFAULT_CODEX_CLIENT_VERSION = '0.174.0'
-
 export function buildCodexModelsManifestUrl(
   baseUrl: string,
-  clientVersion = DEFAULT_CODEX_CLIENT_VERSION
+  clientVersion?: string
 ): string {
-  const params = new URLSearchParams({ client_version: clientVersion })
+  // Downloads use the gateway's current Codex version. An explicit version
+  // still selects a client-specific manifest.
+  const params = new URLSearchParams(clientVersion
+    ? { client_version: clientVersion }
+    : { format: 'codex' })
   return `${buildCodexModelCatalogUrl(baseUrl)}?${params.toString()}`
 }
 
