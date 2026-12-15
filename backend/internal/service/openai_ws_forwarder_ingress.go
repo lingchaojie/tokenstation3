@@ -391,7 +391,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		if err := validateOpenAIWSAccountModels(account, requestModel, upstreamModel); err != nil {
 			return openAIWSClientPayload{}, err
 		}
-		if next, _, reasoningErr := normalizeGPT62RequestReasoning(normalized, upstreamModel, "reasoning.effort", account.GetMappedModel(requestModel), requestModel); reasoningErr != nil {
+		if next, _, reasoningErr := normalizeAstraAndSolRequestReasoning(normalized, upstreamModel, "reasoning.effort", account.GetMappedModel(requestModel), requestModel); reasoningErr != nil {
 			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, reasoningErr.Error(), reasoningErr)
 		} else {
 			normalized = next
@@ -401,6 +401,11 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			if setErr != nil {
 				return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "invalid websocket request payload", setErr)
 			}
+			normalized = next
+		}
+		if next, policyErr := enforceOpenAIWSGPT63PersistentCeiling(normalized, upstreamModel, hooks); policyErr != nil {
+			return openAIWSClientPayload{}, NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, policyErr.Error(), policyErr)
+		} else {
 			normalized = next
 		}
 		SetOpsUpstreamModel(c, upstreamModel)

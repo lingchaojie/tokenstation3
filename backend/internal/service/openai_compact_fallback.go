@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
@@ -279,6 +280,22 @@ func (s *OpenAIGatewayService) prepareOpenAICompactFallbackRetry(
 		}
 	}
 	retryBody := ReplaceModelInBody(currentBody, fallbackModel)
+	if openai.GPT63ModelID(fallbackModel) != "" {
+		if tier := extractOpenAIServiceTierFromBody(retryBody); tier != nil && *tier == OpenAIFastTierUltrafast {
+			return currentBody, "", false
+		}
+		if c != nil && c.Request != nil {
+			capped, _, policyErr := enforceOpenAIGPT63PersistentCeilingFromContext(c.Request.Context(), account, fallbackModel, retryBody)
+			if policyErr != nil {
+				return currentBody, "", false
+			}
+			retryBody = capped
+		}
+	}
+	retryBody, err := normalizeGPT63ResponsesRequest(retryBody, fallbackModel)
+	if err != nil {
+		return currentBody, "", false
+	}
 	if strings.EqualFold(strings.TrimSpace(gjson.GetBytes(retryBody, "model").String()), currentModel) {
 		return currentBody, "", false
 	}

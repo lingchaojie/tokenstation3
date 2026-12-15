@@ -26,7 +26,7 @@ func TestGPT62ReviewUnknownPricingWithLoadedCatalog(t *testing.T) {
 	catalog := &PricingService{}
 	catalog.pricingData, err = catalog.parsePricingData(data)
 	require.NoError(t, err)
-	for _, model := range []string{"gpt-6.2", "gpt-6.2-foo", "gpt-6.2-sol-preview", "gpt-6.2-astra-law", "gpt-6.2-sol-2026-11-17", "openai/GPT_6.2_ASTRA_PREVIEW"} {
+	for _, model := range []string{"gpt-6.2", "gpt-6.2-foo", "gpt-6.2-sol-preview", "gpt-6.2-astra-law", "gpt-6.2-sol-2026-11-17", "openai/GPT_6.2_ASTRA_PREVIEW", "gpt-6.3-astra-law", "gpt-6.3-astra-preview", "gpt-6.3-astra-ultra", "gpt-6.3-astra-persistent"} {
 		t.Run(model, func(t *testing.T) {
 			for _, pricing := range []*PricingService{catalog, {}} {
 				_, err := NewBillingService(&config.Config{}, pricing).GetModelPricing(model)
@@ -64,7 +64,7 @@ func TestGPT62ReviewAPIManifestAliasTransport(t *testing.T) {
 
 func TestGPT62ReviewNativeResponsesRejectDisabledReasoning(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	for _, model := range []string{"gpt-6.2-sol", "gpt-6.2-astra"} {
+	for _, model := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"} {
 		for _, route := range []string{"mapped", "compact-map", "compact-fallback", "passthrough"} {
 			for _, field := range []string{`"reasoning":{"effort":"none"}`, `"reasoning_effort":"minimal"`, `"thinking":{"type":"disabled"}`} {
 				t.Run(model+"/"+route+"/"+field, func(t *testing.T) {
@@ -113,7 +113,7 @@ func TestGPT62ReviewWSReasoningUsesResolvedModel(t *testing.T) {
 		_, _, err = (&OpenAIGatewayService{}).applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, "gpt-6.2-sol", []byte(`{"type":"response.create","reasoning":{"effort":"`+effort+`"}}`))
 		require.Error(t, err)
 	}
-	for _, model := range []string{"gpt-6.2-sol-max", "gpt-6.2-astra-high"} {
+	for _, model := range []string{"gpt-6.2-sol-max", "gpt-6.2-astra-high", "gpt-6.3-astra-max"} {
 		body, _, err := (&OpenAIGatewayService{}).applyOpenAIFastPolicyToWSResponseCreate(context.Background(), account, model, []byte(`{"type":"response.create"}`))
 		require.NoError(t, err)
 		require.Equal(t, deriveOpenAIReasoningEffortFromModel(model), gjson.GetBytes(body, "reasoning.effort").String())
@@ -125,7 +125,7 @@ func TestGPT62ReviewWSReasoningUsesResolvedModel(t *testing.T) {
 }
 
 func TestGPT62ReviewOAuthAliasEffortPreserved(t *testing.T) {
-	for _, base := range []string{"gpt-6.2-sol", "gpt-6.2-astra"} {
+	for _, base := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"} {
 		for _, ingress := range []string{"responses", "chat", "responses-shape"} {
 			for _, tc := range []struct{ requested, mapped, explicit, want string }{
 				{base + "-max", "", "", "max"},
@@ -168,7 +168,7 @@ func TestGPT62ReviewOAuthAliasEffortPreserved(t *testing.T) {
 }
 
 func TestGPT62ReviewMessagesMappedAliasEffort(t *testing.T) {
-	for _, base := range []string{"gpt-6.2-sol", "gpt-6.2-astra"} {
+	for _, base := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"} {
 		for _, raw := range []bool{false, true} {
 			for _, tc := range []struct{ requested, mapped, explicit, want string }{
 				{"public", base + "-max", "", "max"},

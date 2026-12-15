@@ -1692,7 +1692,7 @@ func (s *PricingService) GetModelPricing(modelName string) *LiteLLMModelPricing 
 	if pricing := s.lookupIdentifiedModelPricingLocked(lookupCandidates); pricing != nil {
 		return pricing
 	}
-	if isUnknownGPT62PricingModel(lookupCandidates[0]) {
+	if isUnknownGPT62Or63PricingModel(lookupCandidates[0]) {
 		return nil
 	}
 
@@ -1727,9 +1727,9 @@ func (s *PricingService) lookupIdentifiedModelPricingLocked(lookupCandidates []s
 			return pricing
 		}
 	}
-	// Only an explicit catalog entry may price an unpublished 6.2 name.
+	// Only an explicit catalog entry may price an unpublished 6.2 or 6.3 name.
 	// In particular, dated/lookalike suffixes must not enter fuzzy matching.
-	if isUnknownGPT62PricingModel(lookupCandidates[0]) {
+	if isUnknownGPT62Or63PricingModel(lookupCandidates[0]) {
 		return nil
 	}
 
@@ -1755,8 +1755,11 @@ func (s *PricingService) lookupIdentifiedModelPricingLocked(lookupCandidates []s
 	return nil
 }
 
-func isUnknownGPT62PricingModel(model string) bool {
+func isUnknownGPT62Or63PricingModel(model string) bool {
 	canonical := openai.CanonicalizeOpenAIModelAliasSpelling(model)
+	if canonical == "gpt-6.3" || strings.HasPrefix(canonical, "gpt-6.3-") {
+		return openai.GPT63ModelID(canonical) == ""
+	}
 	return (canonical == "gpt-6.2" || strings.HasPrefix(canonical, "gpt-6.2-")) && openai.GPT62ModelID(canonical) == ""
 }
 
@@ -2084,6 +2087,12 @@ func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
 			return pricing
 		}
 		return openAIGPT61TerraFallbackPricing
+	}
+	if base := openai.GPT63ModelID(model); base != "" {
+		if pricing, ok := s.pricingData[base]; ok {
+			return pricing
+		}
+		return openAIGPT62AstraFallbackPricing // Same published token rates ($8/$40 per 1M).
 	}
 	if base := openai.GPT62ModelID(model); base != "" {
 		if pricing, ok := s.pricingData[base]; ok {

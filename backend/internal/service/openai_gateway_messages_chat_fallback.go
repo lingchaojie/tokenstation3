@@ -75,13 +75,13 @@ func (s *OpenAIGatewayService) forwardAnthropicViaRawChatCompletions(
 	}
 	chatReq.Model = upstreamModel
 	chatReq.ReasoningEffort = openAICompatAnthropicReasoningEffort(&anthropicReq, upstreamModel, chatReq.ReasoningEffort)
-	if effort, err := gpt62RequestReasoningEffort(body, upstreamModel, billingModel, originalModel); err != nil {
+	if effort, err := astraAndSolRequestReasoningEffort(body, upstreamModel, billingModel, originalModel); err != nil {
 		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return nil, err
 	} else if effort != "" {
 		chatReq.ReasoningEffort = effort
 	}
-	if openai.GPT62ModelID(upstreamModel) != "" || openai.IsGPT61SolModelSpelling(upstreamModel) {
+	if openai.GPT63ModelID(upstreamModel) != "" || openai.GPT62ModelID(upstreamModel) != "" || openai.IsGPT61SolModelSpelling(upstreamModel) {
 		chatReq.Temperature, chatReq.TopP = nil, nil
 	}
 	chatReq.Stream = clientStream

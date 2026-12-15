@@ -47,3 +47,11 @@ Added separate GPT-6.2 Sol and GPT-6.2 Astra cards and account mapping presets. 
 API-key requests above 272,000 input tokens use 2x input/cache and 1.5x output rates. Actual ChatGPT credentials using these upstream models retain the subscription exemption. Existing administrator prices and the funding pipeline keep their precedence. No 30m/12h cache accounting was imported.
 
 Sources: [Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol), [Astra](https://developers.openai.com/api/docs/models/gpt-6.2-astra), [pricing](https://developers.openai.com/api/docs/pricing). The November 17 release timestamp comes from the pinned upstream model list and remains marked unverified until independently confirmed.
+
+### December 15, 2026 refresh
+
+[GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) has a 1,050,000-token API context window. The [December 11 announcement](https://developers.openai.com/api/docs/changelog) covers Responses audio input and persistent reasoning. Codex uses its own descriptor with a 272,000-token default and an 872,000-token maximum.
+
+The [official prices](https://developers.openai.com/api/docs/pricing) per million tokens are $8 input, $40 output, $0.40 cached input, and $10/$20 for 30-minute/12-hour cache writes. The duration labels on the card describe OpenAI's rates. The gateway continues using its existing generic OpenAI cache write bucket at $10. Fast costs 2×. GPT-6.3 Astra does not offer Ultra Fast. The Codex reasoning option named `ultra` is a separate client workflow.
+
+With long-context pricing enabled, above 272,000 input tokens the full request uses double input/cache and 1.5× output rates. The existing subscription exemption list remains unchanged. GPT-6.3 Astra receives no automatic exemption for OAuth or setup tokens. Explicit operator configuration retains its usual precedence.

@@ -245,7 +245,7 @@ func skipOpenAIWSJSONValue(payload []byte, i int) int {
 func prepareOpenAIWSHTTPBridgeBody(account *Account, payload []byte) ([]byte, error) {
 	requested := gjson.GetBytes(payload, "model").String()
 	billingModel, upstreamModel := resolveOpenAIForwardMappedModels(account, requested, false)
-	normalized, _, err := normalizeGPT62RequestReasoning(payload, upstreamModel, "reasoning.effort", billingModel, requested)
+	normalized, _, err := normalizeAstraAndSolRequestReasoning(payload, upstreamModel, "reasoning.effort", billingModel, requested)
 	if err != nil {
 		return nil, err
 	}

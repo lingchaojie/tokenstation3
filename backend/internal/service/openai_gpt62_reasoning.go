@@ -8,11 +8,19 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-// gpt62RequestReasoningEffort runs before lossy conversion/model normalization.
+// Restrict suffix-based effort inference to published GPT-6.2 and GPT-6.3 names.
+func astraAndSolReasoningModelID(model string) string {
+	if id := openai.GPT63ModelID(model); id != "" {
+		return id
+	}
+	return openai.GPT62ModelID(model)
+}
+
+// astraAndSolRequestReasoningEffort runs before lossy conversion/model normalization.
 // The actual upstream model qualifies the request; only aliases for that same
 // published model can supply an implicit effort. Explicit fields take priority.
-func gpt62RequestReasoningEffort(body []byte, upstreamModel string, modelCandidates ...string) (string, error) {
-	base := openai.GPT62ModelID(upstreamModel)
+func astraAndSolRequestReasoningEffort(body []byte, upstreamModel string, modelCandidates ...string) (string, error) {
+	base := astraAndSolReasoningModelID(upstreamModel)
 	if base == "" {
 		return "", nil
 	}
@@ -33,7 +41,7 @@ func gpt62RequestReasoningEffort(body []byte, upstreamModel string, modelCandida
 		return effort, nil
 	}
 	for _, model := range append([]string{upstreamModel}, modelCandidates...) {
-		if openai.GPT62ModelID(model) != base {
+		if astraAndSolReasoningModelID(model) != base {
 			continue
 		}
 		suffix := strings.TrimPrefix(openai.CanonicalizeOpenAIModelAliasSpelling(model), base+"-")
@@ -48,8 +56,8 @@ func gpt62RequestReasoningEffort(body []byte, upstreamModel string, modelCandida
 	return "", nil
 }
 
-func normalizeGPT62RequestReasoning(body []byte, upstreamModel, effortPath string, modelCandidates ...string) ([]byte, bool, error) {
-	effort, err := gpt62RequestReasoningEffort(body, upstreamModel, modelCandidates...)
+func normalizeAstraAndSolRequestReasoning(body []byte, upstreamModel, effortPath string, modelCandidates ...string) ([]byte, bool, error) {
+	effort, err := astraAndSolRequestReasoningEffort(body, upstreamModel, modelCandidates...)
 	if err != nil {
 		return body, false, err
 	}

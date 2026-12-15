@@ -129,7 +129,7 @@ func TestPublicModelCatalog_IncludesClaude5ModelsInReleaseOrder(t *testing.T) {
 		require.ElementsMatch(t, []string{"chat", "reasoning", "vision input", "tool use", "prompt caching"}, model.Features)
 		require.Equal(t, want.releasedAt, model.ReleasedAt)
 		require.Equal(t, "confirmed", model.ReleaseStatus)
-		require.Equal(t, "2026-11-19", model.UpdatedAt)
+		require.Equal(t, "2026-12-15", model.UpdatedAt)
 		require.Equal(t, 1_000_000, model.ContextWindow)
 		require.Equal(t, want.sourceURL, model.SourceURL)
 		require.Equal(t, want.contextSourceURL, model.ContextSourceURL)
@@ -192,7 +192,7 @@ func TestPublicModelCatalog_IncludesGPT56VariantsInReleaseOrder(t *testing.T) {
 		require.ElementsMatch(t, []string{"chat", "reasoning", "vision input", "tool use", "prompt caching"}, model.Features)
 		require.Equal(t, "2026-07-09", model.ReleasedAt)
 		require.Equal(t, "confirmed", model.ReleaseStatus)
-		require.Equal(t, "2026-11-19", model.UpdatedAt)
+		require.Equal(t, "2026-12-15", model.UpdatedAt)
 		require.Equal(t, 1_050_000, model.ContextWindow)
 		require.Equal(t, sourceOpenAI, model.SourceURL)
 		require.Equal(t, contextSourceOpenAI, model.ContextSourceURL)
@@ -230,7 +230,7 @@ func TestPublicModelCatalog_IncludesGPT6AstraWithOfficialPricing(t *testing.T) {
 	require.ElementsMatch(t, []string{"chat", "reasoning", "vision input", "tool use", "prompt caching"}, astra.Features)
 	require.Equal(t, "2026-09-05", astra.ReleasedAt)
 	require.Equal(t, "confirmed", astra.ReleaseStatus)
-	require.Equal(t, "2026-11-19", astra.UpdatedAt)
+	require.Equal(t, "2026-12-15", astra.UpdatedAt)
 	require.Equal(t, 1_050_000, astra.ContextWindow)
 	require.Equal(t, "https://developers.openai.com/api/docs/models/gpt-6-astra", astra.SourceURL)
 	require.Equal(t, astra.SourceURL, astra.ContextSourceURL)
@@ -242,8 +242,9 @@ func TestPublicModelCatalog_IncludesGPT6AstraWithOfficialPricing(t *testing.T) {
 	require.Equal(t, 1.0, *astra.Pricing.CacheReadPerMillion)
 	require.Equal(t, 50.0, *astra.Pricing.OutputPerMillion)
 	require.Equal(t, []PublicModelCatalogPriceLine{{Label: "cache write", Amount: 12.5, Unit: "1M tokens"}}, astra.Pricing.PriceLines)
-	require.NotEmpty(t, openAIModelNames)
-	require.ElementsMatch(t, []string{"gpt-6.2-sol", "gpt-6.2-astra"}, openAIModelNames[:2])
+	require.GreaterOrEqual(t, len(openAIModelNames), 3)
+	require.Equal(t, "gpt-6.3-astra", openAIModelNames[0])
+	require.ElementsMatch(t, []string{"gpt-6.2-sol", "gpt-6.2-astra"}, openAIModelNames[1:3])
 }
 
 // These are public API model IDs, not upstream-specific aliases or reasoning variants.
@@ -271,7 +272,7 @@ func TestPublicModelCatalog_Fall2026ModelMetadata(t *testing.T) {
 			model, ok := models[tt.name]
 			require.True(t, ok, "missing base model %s", tt.name)
 			require.Equal(t, tt.releasedAt, model.ReleasedAt)
-			require.Equal(t, "2026-11-19", model.UpdatedAt)
+			require.Equal(t, "2026-12-15", model.UpdatedAt)
 			require.Equal(t, "confirmed", model.ReleaseStatus)
 			require.Equal(t, "confirmed", model.PriceStatus)
 			require.Equal(t, tt.context, model.ContextWindow)
@@ -331,7 +332,7 @@ func TestPublicModelCatalog_GPT62(t *testing.T) {
 			require.Contains(t, model.Pricing.PriceLines, priceLine("cache write", tc.write, "1M tokens"))
 			require.Contains(t, model.Pricing.Note, "Fast 2x")
 			require.Contains(t, model.Pricing.Note, "Ultra Fast 6x")
-			require.Equal(t, "2026-11-19", model.UpdatedAt)
+			require.Equal(t, "2026-12-15", model.UpdatedAt)
 		}
 		require.Equal(t, 1, count, tc.id)
 	}
@@ -340,4 +341,27 @@ func TestPublicModelCatalog_GPT62(t *testing.T) {
 			require.Contains(t, []string{"gpt-6.2-sol", "gpt-6.2-astra"}, model.ModelName)
 		}
 	}
+}
+
+func TestPublicModelCatalog_GPT63(t *testing.T) {
+	count := 0
+	for _, m := range PublicModelCatalogModelsForWebChat() {
+		if !strings.HasPrefix(m.ModelName, "gpt-6.3-") {
+			continue
+		}
+		count++
+		require.Equal(t, "gpt-6.3-astra", m.ModelName)
+		require.Equal(t, 1050000, m.ContextWindow)
+		require.Equal(t, "https://developers.openai.com/api/docs/models/gpt-6.3-astra", m.ContextSourceURL)
+		require.Equal(t, "https://developers.openai.com/api/docs/pricing", m.SourceURL)
+		require.Equal(t, 8.0, *m.Pricing.InputPerMillion)
+		require.Equal(t, 40.0, *m.Pricing.OutputPerMillion)
+		require.Equal(t, 0.4, *m.Pricing.CacheReadPerMillion)
+		require.Contains(t, m.Pricing.PriceLines, priceLine("30m cache write", 10, "1M tokens"))
+		require.Contains(t, m.Pricing.PriceLines, priceLine("12h cache write", 20, "1M tokens"))
+		require.Contains(t, m.Pricing.Note, "Fast 2x")
+		require.NotContains(t, m.Pricing.Note, "Ultra Fast")
+		require.NotContains(t, m.Pricing.Note, "exempt")
+	}
+	require.Equal(t, 1, count)
 }
