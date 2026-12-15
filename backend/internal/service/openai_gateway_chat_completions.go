@@ -1586,6 +1586,13 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 // writeChatCompletionsError writes an error response in OpenAI Chat Completions format.
 func writeChatCompletionsError(c *gin.Context, statusCode int, errType, message string) {
 	MarkResponseCommitted(c)
+	if openAIErrorRequiresSSE(c) {
+		if _, err := fmt.Fprint(c.Writer, buildChatStreamErrorSSE(errType, message)); err == nil {
+			_, _ = fmt.Fprint(c.Writer, "data: [DONE]\n\n")
+			c.Writer.Flush()
+		}
+		return
+	}
 	c.JSON(statusCode, gin.H{
 		"error": gin.H{
 			"type":    errType,

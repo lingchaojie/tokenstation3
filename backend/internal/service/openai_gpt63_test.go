@@ -1064,3 +1064,31 @@ func TestGPT63ChatBridgeRejectsUnsupportedPublicPersistent(t *testing.T) {
 	require.Empty(t, s.upstream.requests)
 	require.Equal(t, http.StatusBadRequest, s.c.Writer.Status())
 }
+
+func TestGPT63MappedErrorsAfterSlotPingKeepClientProtocol(t *testing.T) {
+	ctx := WithOpenAIReasoningEffortPolicy(context.Background(), "high", nil, ReasoningEffortOverLimitDeny)
+	for _, chat := range []bool{false, true} {
+		s := newAstraOAuthSetup(t, false)
+		s.account = forceChatMessagesFallbackAccount()
+		s.svc.cfg = rawChatCompletionsTestConfig()
+		s.account.Credentials["model_mapping"] = map[string]any{"public": "gpt-6.3-astra"}
+		c, rec := newPassthroughKeepaliveTestContext(t)
+		c.Header("Content-Type", "text/event-stream")
+		n, err := c.Writer.Write([]byte(": ping\n\n"))
+		require.NoError(t, err)
+		RecordOpenAIStreamKeepaliveBytes(c, n)
+		c.Writer.Flush()
+		if chat {
+			_, err = s.svc.forwardAsRawChatCompletions(ctx, c, s.account, []byte(`{"model":"public","stream":true,"reasoning_effort":"disabled","messages":[{"role":"user","content":"hi"}]}`), "")
+			require.True(t, IsReasoningEffortPolicyDenied(err))
+			require.Contains(t, rec.Body.String(), ": ping\n\ndata: {\"error\":")
+			require.True(t, strings.HasSuffix(rec.Body.String(), "data: [DONE]\n\n"))
+		} else {
+			_, err = s.svc.forwardResponsesViaRawChatCompletions(context.Background(), c, s.account, []byte(`{"model":"public","stream":true,"reasoning":{"experimental":{"persistent":{"deadline":"24h"}}},"input":"hi"}`), time.Now())
+			require.ErrorContains(t, err, "requires Responses")
+			require.Contains(t, rec.Body.String(), ": ping\n\nevent: response.failed\ndata: ")
+		}
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Empty(t, s.upstream.requests)
+	}
+}
