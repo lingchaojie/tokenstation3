@@ -107,8 +107,7 @@ func TestSchedulerCacheWriteAccountIDsRewritesChangedPayloads(t *testing.T) {
 	require.Equal(t, []int64{911, 912}, ids)
 	require.Equal(t, []string{
 		"mget " + schedulerAccountKey("911"),
-		"set " + schedulerAccountKey("912"),
-		"set " + schedulerAccountMetaKey("912"),
+		"eval " + schedulerAccountKey("912"),
 		"set " + memoAnthropicRevisionKey,
 	}, recorder.recorded(), "only the changed account is rewritten; the revision shares the write batch")
 	require.NotEqual(t, before, memoRevision(t, cache, memoAnthropicRevisionKey))
@@ -144,8 +143,7 @@ func TestSchedulerCacheWriteAccountIDsSkipsUnchangedChunks(t *testing.T) {
 	require.Equal(t, []string{
 		"mget " + schedulerAccountKey("921"),
 		"mget " + schedulerAccountKey("922"),
-		"set " + schedulerAccountKey("922"),
-		"set " + schedulerAccountMetaKey("922"),
+		"eval " + schedulerAccountKey("922"),
 		"set " + memoAnthropicRevisionKey,
 	}, recorder.recorded(), "unchanged chunks are read but not rewritten")
 }
@@ -189,8 +187,7 @@ func TestSchedulerCacheWriteAccountIDsFallsBackWhenPayloadReadFails(t *testing.T
 	require.Positive(t, hook.failureCount())
 	require.Equal(t, []string{
 		"mget " + schedulerAccountKey("941"),
-		"set " + schedulerAccountKey("941"),
-		"set " + schedulerAccountMetaKey("941"),
+		"eval " + schedulerAccountKey("941"),
 		"set " + memoAnthropicRevisionKey,
 	}, recorder.recorded(), "the fallback reads first, then rewrites the account unconditionally")
 
@@ -200,11 +197,125 @@ func TestSchedulerCacheWriteAccountIDsFallsBackWhenPayloadReadFails(t *testing.T
 	_, err = cache.writeAccountIDs(ctx, []service.Account{account})
 	require.NoError(t, err)
 	require.NotEmpty(t, memoRevision(t, cache, schedulerAccountMetaRevisionKey),
-		"the fallback SET ... GET path still detects platform changes")
+		"the fallback pair write still detects platform changes")
 
 	cachedPayload, err := cache.rdb.Get(ctx, schedulerAccountKey("941")).Result()
 	require.NoError(t, err)
 	cached, err := decodeCachedAccount(cachedPayload)
 	require.NoError(t, err)
 	require.Equal(t, service.PlatformGemini, cached.Platform)
+}
+
+// schedulerCacheBeforeWriteHook lets another client publish after the old pair
+// has been read but before the pending write reaches Redis.
+type schedulerCacheBeforeWriteHook struct {
+	beforeWrite func()
+}
+
+func (h *schedulerCacheBeforeWriteHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (h *schedulerCacheBeforeWriteHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return next
+}
+func (h *schedulerCacheBeforeWriteHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		if h.beforeWrite != nil {
+			for _, cmd := range cmds {
+				if cmd.Name() == "set" || cmd.Name() == "eval" || cmd.Name() == "mset" {
+					run := h.beforeWrite
+					h.beforeWrite = nil
+					run()
+					break
+				}
+			}
+		}
+		return next(ctx, cmds)
+	}
+}
+
+func TestSchedulerCacheWriteAccountIDsConcurrentRefresh(t *testing.T) {
+	ctx := context.Background()
+	cache, mr, _ := newSchedulerCacheMemoUnit(t, 1)
+	otherClient := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = otherClient.Close() })
+	other := newSchedulerCacheWithChunkSizes(otherClient, defaultSchedulerSnapshotMGetChunkSize, 1)
+	old := memoTestAccount(951, "original")
+	require.NoError(t, cache.SetAccount(ctx, &old))
+
+	// This edit affects only the full payload. The other writer updates both.
+	planned := memoTestAccount(951, "original")
+	planned.Credentials["access_token"] = "rotated"
+	newer := memoTestAccountOn(service.PlatformGemini, 951, "newer")
+	newer.Status = service.StatusDisabled
+	hook := &schedulerCacheBeforeWriteHook{beforeWrite: func() {
+		require.NoError(t, other.SetAccount(ctx, &newer))
+	}}
+	cache.rdb.AddHook(hook)
+	_, err := cache.writeAccountIDs(ctx, []service.Account{planned})
+	require.Nil(t, hook.beforeWrite)
+	full, meta, encodeErr := marshalSchedulerCacheAccount(newer)
+	require.NoError(t, encodeErr)
+	require.Equal(t, string(full), cache.rdb.Get(ctx, schedulerAccountKey("951")).Val())
+	require.Equal(t, string(meta), cache.rdb.Get(ctx, schedulerAccountMetaKey("951")).Val())
+	require.Error(t, err, "the stale snapshot must not be published")
+	require.NotEmpty(t, memoRevision(t, cache, schedulerAccountMetaRevisionKey))
+}
+
+func TestSchedulerCacheWriteAccountIDsDuplicateLastWins(t *testing.T) {
+	ctx := context.Background()
+	cache, _, _ := newSchedulerCacheMemoUnit(t, 1)
+	a := memoTestAccount(961, "a")
+	b := memoTestAccountOn(service.PlatformGemini, 961, "b")
+	require.NoError(t, cache.SetAccount(ctx, &a))
+	before := memoRevision(t, cache, memoAnthropicRevisionKey)
+	ids, err := cache.writeAccountIDs(ctx, []service.Account{b, memoTestAccountOn(service.PlatformGemini, 962, "other"), a})
+	require.NoError(t, err)
+	require.Equal(t, []int64{961, 962, 961}, ids)
+	full, meta, err := marshalSchedulerCacheAccount(a)
+	require.NoError(t, err)
+	require.Equal(t, string(full), cache.rdb.Get(ctx, schedulerAccountKey("961")).Val())
+	require.Equal(t, string(meta), cache.rdb.Get(ctx, schedulerAccountMetaKey("961")).Val())
+	require.Equal(t, before, memoRevision(t, cache, memoAnthropicRevisionKey))
+	require.Empty(t, memoRevision(t, cache, schedulerAccountMetaRevisionKey))
+}
+
+func TestSchedulerCacheWriteAccountIDsWrongTypeKeepsPairIntact(t *testing.T) {
+	ctx := context.Background()
+	cache, mr, _ := newSchedulerCacheMemoUnit(t, 1)
+	mr.HSet(schedulerAccountMetaKey("971"), "field", "value")
+	cache.rdb.AddHook(&schedulerCacheMGetFailHook{})
+	require.Error(t, cache.SetAccount(ctx, ptrAccount(memoTestAccount(971, "failed"))))
+	require.False(t, mr.Exists(schedulerAccountKey("971")), "a failed metadata write must not publish the full record")
+}
+
+func TestSchedulerCacheWriteAccountIDsConcurrentRetryAndDeletion(t *testing.T) {
+	ctx := context.Background()
+	for _, test := range []string{"same update", "deletion"} {
+		t.Run(test, func(t *testing.T) {
+			cache, mr, _ := newSchedulerCacheMemoUnit(t, 1)
+			otherClient := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+			t.Cleanup(func() { _ = otherClient.Close() })
+			other := newSchedulerCacheWithChunkSizes(otherClient, defaultSchedulerSnapshotMGetChunkSize, 1)
+			old := memoTestAccount(981, "old")
+			updated := memoTestAccount(981, "updated")
+			require.NoError(t, cache.SetAccount(ctx, &old))
+			cache.rdb.AddHook(&schedulerCacheBeforeWriteHook{beforeWrite: func() {
+				if test == "deletion" {
+					require.NoError(t, other.DeleteAccount(ctx, updated.ID))
+				} else {
+					require.NoError(t, other.SetAccount(ctx, &updated))
+				}
+			}})
+			err := cache.SetAccount(ctx, &updated)
+			if test == "deletion" {
+				require.ErrorContains(t, err, "scheduler account changed")
+				require.False(t, mr.Exists(schedulerAccountKey("981")))
+				require.False(t, mr.Exists(schedulerAccountMetaKey("981")))
+				return
+			}
+			require.NoError(t, err, "identical concurrent writes should be idempotent")
+			got, err := cache.GetAccount(ctx, updated.ID)
+			require.NoError(t, err)
+			require.Equal(t, updated.Name, got.Name)
+		})
+	}
 }

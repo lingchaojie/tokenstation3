@@ -82,7 +82,9 @@ func isSchedulerCacheHandshakeCommand(cmd redis.Cmder) bool {
 
 func (r *schedulerCacheCommandRecorder) record(cmd redis.Cmder) string {
 	entry := strings.ToLower(cmd.Name())
-	if args := cmd.Args(); len(args) > 1 {
+	if args := cmd.Args(); entry == "eval" && len(args) > 3 {
+		entry += " " + fmt.Sprint(args[3])
+	} else if len(args) > 1 {
 		entry += " " + fmt.Sprint(args[1])
 	}
 	r.mu.Lock()
@@ -565,8 +567,7 @@ func TestSchedulerCacheSnapshotMemoWriteAccountIDsAdvancesRevision(t *testing.T)
 		batches := recorder.pipelineBatches()
 		require.Len(t, batches, 2, "one execution per chunk")
 		require.Equal(t, []string{
-			"set " + schedulerAccountKey("133"),
-			"set " + schedulerAccountMetaKey("133"),
+			"eval " + schedulerAccountKey("133"),
 			"set " + memoAnthropicRevisionKey,
 			"set " + geminiRevisionKey,
 		}, batches[1])
@@ -599,13 +600,11 @@ func TestSchedulerCacheSnapshotMemoWriteAccountIDsAdvancesRevision(t *testing.T)
 		batches := recorder.pipelineBatches()
 		require.Len(t, batches, 2, "no extra execution for the revision")
 		require.Equal(t, []string{
-			"set " + schedulerAccountKey("143"),
-			"set " + schedulerAccountMetaKey("143"),
-			"set " + schedulerAccountKey("144"),
-			"set " + schedulerAccountMetaKey("144"),
+			"eval " + schedulerAccountKey("143"),
+			"eval " + schedulerAccountKey("144"),
 			"set " + memoAnthropicRevisionKey,
 		}, batches[1])
-		require.Len(t, recorder.recorded(), 11, "one payload read per chunk plus every write inside the two pipelines")
+		require.Len(t, recorder.recorded(), 7, "one payload read per chunk plus every write inside the two pipelines")
 		require.Equal(t, 2, recorder.countPrefix("mget "), "each chunk reads its old payloads once")
 	})
 
@@ -1201,18 +1200,18 @@ func TestSchedulerCacheSnapshotMemoUnparsableOldMetadataAdvancesGlobalRevision(t
 	require.NotEmpty(t, memoRevision(t, cache, schedulerAccountMetaRevisionKey))
 }
 
-func TestSchedulerCacheSnapshotMemoNilBeforeRealPipelineError(t *testing.T) {
+func TestSchedulerCacheSnapshotMemoFallbackPairWriteError(t *testing.T) {
 	ctx := context.Background()
 	cache, mr, _ := newSchedulerCacheMemoUnit(t, defaultSchedulerSnapshotWriteChunkSize)
 	mr.HSet(schedulerAccountMetaKey("262"), "field", "value")
-	// 让写前读取失败，覆盖降级后的 SET ... GET 错误处理路径。
+	// 让写前读取失败，覆盖降级后的原子写入错误处理路径。
 	cache.rdb.AddHook(&schedulerCacheMGetFailHook{})
 
 	_, err := cache.writeAccountIDs(ctx, []service.Account{
 		memoTestAccount(261, "fresh"),
 		memoTestAccount(262, "wrong-type"),
 	})
-	require.Error(t, err, "a WRONGTYPE reply on the fallback SET ... GET path must fail the write")
+	require.Error(t, err, "a WRONGTYPE reply on the fallback pair write must fail the write")
 	require.Eventually(t, func() bool {
 		return memoRevisionValue(cache, schedulerAccountMetaRevisionKey) != ""
 	}, 2*time.Second, 5*time.Millisecond, "the global revision is advanced in the background")
