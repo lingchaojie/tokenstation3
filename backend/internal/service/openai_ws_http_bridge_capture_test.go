@@ -77,7 +77,7 @@ func TestTask7WSBridgeRejectedFieldCaptureCommitsOnlyFinalWirePairAfterClientWri
 
 	result, err := service.proxyOpenAIWSHTTPBridgeTurn(
 		context.Background(), c, account, "sk-test", payload, len(payload),
-		"gpt-5", "", "", "", "", 1,
+		"gpt-5", "", "", "", "", 1, nil,
 		func(message []byte) error {
 			clientWrites = append(clientWrites, append([]byte(nil), message...))
 			return nil
@@ -120,7 +120,7 @@ func TestTask7WSBridgeRejectedFieldCaptureFailurePathsNeverCommitOrPunishAccount
 
 		result, err := service.proxyOpenAIWSHTTPBridgeTurn(
 			context.Background(), c, account, "sk-test", payload, len(payload),
-			"gpt-5", "", "", "", "", 1,
+			"gpt-5", "", "", "", "", 1, nil,
 			func([]byte) error { return errors.New("client write failed") },
 		)
 
@@ -150,7 +150,7 @@ func TestTask7WSBridgeRejectedFieldCaptureFailurePathsNeverCommitOrPunishAccount
 
 			result, err := service.proxyOpenAIWSHTTPBridgeTurn(
 				context.Background(), c, account, "sk-test", payload, len(payload),
-				"gpt-5", "", "", "", "", 1,
+				"gpt-5", "", "", "", "", 1, nil,
 				func([]byte) error { return nil },
 			)
 
@@ -186,7 +186,7 @@ func TestTask7WSBridgeVisibleFramePreventsReplayAndKeepsSingleCapture(t *testing
 
 	result, err := service.proxyOpenAIWSHTTPBridgeTurn(
 		context.Background(), c, account, "sk-test", payload, len(payload),
-		"gpt-5", "", "", "", "", 1,
+		"gpt-5", "", "", "", "", 1, nil,
 		func(message []byte) error {
 			clientWrites = append(clientWrites, append([]byte(nil), message...))
 			return nil

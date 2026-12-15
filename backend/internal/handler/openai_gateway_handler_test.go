@@ -3242,6 +3242,9 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 		GroupID: &groupID,
 		User:    &service.User{ID: 1701, Status: service.StatusActive},
 	}
+	if tc.accountPlatform == service.PlatformGrok {
+		apiKey.Group = &service.Group{ID: groupID, Platform: service.PlatformGrok, Status: service.StatusActive}
+	}
 	if tc.apiKeyService != nil {
 		h.apiKeyService = tc.apiKeyService
 		authKey, err := tc.apiKeyService.GetByKey(context.Background(), tc.apiKeyCredential)

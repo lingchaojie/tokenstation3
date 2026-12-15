@@ -311,6 +311,7 @@ type OpenAIForwardResult struct {
 	WebSearchCalls               int
 	wsReplayInput                []json.RawMessage
 	wsReplayInputExists          bool
+	wsReplayOutputsComplete      bool
 	wsAccountFailoverReplayInput []json.RawMessage
 
 	// ── 归档采集（仅 gateway.capture.enabled=true 时填充，否则 nil）──
