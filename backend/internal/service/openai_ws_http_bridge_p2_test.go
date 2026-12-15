@@ -188,3 +188,106 @@ func TestOpenAIWSHTTPBridgeRejectsUnresolvedPreviousResponseID(t *testing.T) {
 		require.Equal(t, 1, posts)
 	})
 }
+
+func TestOpenAIWSHTTPBridgeStoredParentAndLocalReplay(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		parents     []string
+		expectRetry bool
+	}{
+		{"bound_first_turn_failure", []string{"resp_bound"}, false},
+		{"bound_chain_failure", []string{"resp_bound", "resp_1", "resp_2"}, false},
+		{"independent_turn_resets_bound_chain", []string{"resp_bound", "", "resp_2"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{}
+			cfg.Gateway.OpenAIWS.Enabled = true
+			cfg.Gateway.OpenAIWS.APIKeyEnabled = true
+			cfg.Gateway.OpenAIWS.ResponsesWebsocketsV2 = true
+			cfg.Gateway.OpenAIWS.ModeRouterV2Enabled = true
+			upstream := &httpUpstreamRecorder{}
+			for i := 1; i < len(tc.parents); i++ {
+				sse := fmt.Sprintf("data: "+`{"type":"response.completed","response":{"id":"resp_%d","output":[{"type":"message","id":"msg_%d","role":"assistant","content":[{"type":"output_text","text":"answer_%d"}]}]}}`+"\n\n", i, i, i)
+				upstream.responses = append(upstream.responses, &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(sse))})
+			}
+			upstream.responses = append(upstream.responses, &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"60"}}, Body: io.NopCloser(strings.NewReader(`{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached"}}`))})
+			svc := &OpenAIGatewayService{cfg: cfg, httpUpstream: upstream, cache: &stubGatewayCache{}, openaiWSResolver: NewOpenAIWSProtocolResolver(cfg)}
+			account := &Account{ID: 9007, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "sk-test"}, Extra: map[string]any{"openai_apikey_responses_websockets_v2_mode": OpenAIWSIngressModeHTTPBridge}, Status: StatusActive, Schedulable: true, Concurrency: 1}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			require.NoError(t, svc.getOpenAIWSStateStore().BindResponseAccount(ctx, 0, "resp_bound", account.ID, time.Hour))
+			var requested []string
+			hooks := &OpenAIWSIngressHooks{MaxReasoningEffort: "low", AfterTurn: func(_ int, result *OpenAIForwardResult, _ error) {
+				if result != nil && result.RequestedReasoningEffort != nil {
+					requested = append(requested, *result.RequestedReasoningEffort)
+				}
+			}}
+			done := make(chan error, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := coderws.Accept(w, r, nil)
+				if err != nil {
+					done <- err
+					return
+				}
+				defer conn.CloseNow()
+				_, first, err := conn.Read(ctx)
+				if err != nil {
+					done <- err
+					return
+				}
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = r
+				done <- svc.ProxyResponsesWebSocketFromClient(ctx, c, conn, account, "sk-test", first, hooks)
+			}))
+			defer server.Close()
+			client, _, err := coderws.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+			require.NoError(t, err)
+			defer client.CloseNow()
+			for i, parent := range tc.parents {
+				field := ""
+				if parent != "" {
+					field = fmt.Sprintf(`"previous_response_id":%q,`, parent)
+				}
+				frame := fmt.Sprintf(`{"type":"response.create","model":"gpt-5.1",%s"reasoning":{"effort":"high"},"input":[{"role":"user","content":"question_%d"}]}`, field, i+1)
+				require.NoError(t, client.Write(ctx, coderws.MessageText, []byte(frame)))
+				if i+1 < len(tc.parents) {
+					_, event, err := client.Read(ctx)
+					require.NoError(t, err)
+					require.Equal(t, "response.completed", gjson.GetBytes(event, "type").String())
+				}
+			}
+			var proxyErr error
+			select {
+			case proxyErr = <-done:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			var failover *UpstreamFailoverError
+			require.ErrorAs(t, proxyErr, &failover)
+			require.Len(t, upstream.bodies, len(tc.parents))
+			for i, body := range upstream.bodies {
+				require.Equal(t, "low", gjson.GetBytes(body, "reasoning.effort").String())
+				if tc.expectRetry && i == 2 {
+					require.False(t, gjson.GetBytes(body, "previous_response_id").Exists())
+					require.Equal(t, "answer_2", gjson.GetBytes(body, "input.1.content.0.text").String())
+					require.NotContains(t, string(body), "question_1")
+				} else {
+					require.Equal(t, tc.parents[i], gjson.GetBytes(body, "previous_response_id").String())
+					require.Len(t, gjson.GetBytes(body, "input").Array(), 1)
+				}
+			}
+			require.Len(t, requested, len(tc.parents)-1)
+			for _, effort := range requested {
+				require.Equal(t, "high", effort)
+			}
+			retry, current := OpenAIWSCurrentTurnRetryPayload(proxyErr)
+			require.True(t, current)
+			if tc.expectRetry {
+				require.Contains(t, string(retry), "answer_2")
+				require.NotContains(t, string(retry), "question_1")
+			} else {
+				require.Empty(t, retry, "an upstream-only parent cannot be reconstructed on another account")
+			}
+		})
+	}
+}

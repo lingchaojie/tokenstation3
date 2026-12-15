@@ -243,6 +243,10 @@ func skipOpenAIWSJSONValue(payload []byte, i int) int {
 }
 
 func prepareOpenAIWSHTTPBridgeBody(account *Account, payload []byte) ([]byte, error) {
+	return prepareOpenAIWSHTTPBridgeBodyWithParent(account, payload, "")
+}
+
+func prepareOpenAIWSHTTPBridgeBodyWithParent(account *Account, payload []byte, storedParentID string) ([]byte, error) {
 	requested := gjson.GetBytes(payload, "model").String()
 	billingModel, upstreamModel := resolveOpenAIForwardMappedModels(account, requested, false)
 	normalized, _, err := normalizeAstraAndSolRequestReasoning(payload, upstreamModel, "reasoning.effort", billingModel, requested)
@@ -258,10 +262,21 @@ func prepareOpenAIWSHTTPBridgeBody(account *Account, payload []byte) ([]byte, er
 	}
 	delete(body, "type")
 	delete(body, "generate")
-	delete(body, "previous_response_id")
+	// Only the ingress-validated parent may reach the HTTP request. All other
+	// turns supply their own context or replay it locally.
+	if storedParentID != "" {
+		body["previous_response_id"] = storedParentID
+	} else {
+		delete(body, "previous_response_id")
+	}
 	deleteOpenAIResponsesNoneReasoningEffortFromObject(account, body)
 	body["stream"] = true
 	return json.Marshal(body)
+}
+
+type openAIWSHTTPBridgeTurnState struct {
+	storedParentID string
+	collector      openAIWSToolCallReplayCollector
 }
 
 type openAIWSToolCallReplayCollector struct {
@@ -471,7 +486,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	imageInputSize string,
 	grokCacheIdentity string,
 	turn int,
-	replayCollector *openAIWSToolCallReplayCollector,
+	bridgeTurn *openAIWSHTTPBridgeTurnState,
 	writeClientMessage func([]byte) error,
 ) (*OpenAIForwardResult, error) {
 	if s == nil {
@@ -488,7 +503,11 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	}
 	responseModelObserver := &upstreamResponseModelObserver{}
 
-	body, err := prepareOpenAIWSHTTPBridgeBody(account, payload)
+	if bridgeTurn == nil {
+		bridgeTurn = &openAIWSHTTPBridgeTurnState{}
+	}
+	replayCollector := &bridgeTurn.collector
+	body, err := prepareOpenAIWSHTTPBridgeBodyWithParent(account, payload, bridgeTurn.storedParentID)
 	if err != nil {
 		return nil, fmt.Errorf("prepare http bridge body: %w", err)
 	}
@@ -718,9 +737,6 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	eventCount := 0
 	tokenEventCount := 0
 	terminalEventCount := 0
-	if replayCollector == nil {
-		replayCollector = &openAIWSToolCallReplayCollector{}
-	}
 	firstEventType := ""
 	lastEventType := ""
 	upstreamTerminalEvent := ""
@@ -766,11 +782,15 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			Duration:                      time.Since(turnStart),
 			FirstTokenMs:                  firstTokenMs,
 		}
-		if replayInput := replayCollector.Items(); len(replayInput) > 0 {
-			result.wsReplayInput = replayInput
-			result.wsReplayInputExists = true
-		}
 		result.wsAccountFailoverReplayInput = replayCollector.AllItems()
+		if officialOpenAIResponses {
+			// Removing a locally replayed parent requires the same complete
+			// assistant output as a retry on a replacement account.
+			result.wsReplayInput = result.wsAccountFailoverReplayInput
+		} else {
+			result.wsReplayInput = replayCollector.Items()
+		}
+		result.wsReplayInputExists = len(result.wsReplayInput) > 0
 		if imageCount > 0 {
 			result.ImageCount = imageCount
 			result.ImageSize = imageSizeTier

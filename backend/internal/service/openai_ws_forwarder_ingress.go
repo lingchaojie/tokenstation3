@@ -634,6 +634,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		var bridgeReplayInput []json.RawMessage
 		bridgeReplayInputExists := false
 		bridgeLastResponseID := ""
+		// A chain seeded from a stored response has no local copy of its prefix.
+		// Only an independent request or a new context window can replace it.
+		bridgeRequiresStoredParent := false
 		var bridgeAccountFailoverInput []json.RawMessage
 		bridgeAccountFailoverInputExists := false
 		for turn := 1; ; turn++ {
@@ -674,6 +677,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				currentBridgePayload.previousResponseID = ""
 				historyLost = false
 				bridgeLastResponseID = ""
+				bridgeRequiresStoredParent = false
 				bridgeReplayInput = nil
 				bridgeReplayInputExists = false
 				bridgeAccountFailoverInput = nil
@@ -713,21 +717,22 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			if needsBridgeReplay && historyLost {
 				return NewResponsesWSBridgeHistoryCloseError()
 			}
-			// HTTP cannot resolve an opaque parent unless this connection holds its
-			// replay chain, the platform handles continuations natively on HTTP bridge,
-			// or turn 1 sticky-routed to the API-key account bound to that response ID.
-			if parent := currentBridgePayload.previousResponseID; parent != "" {
-				resolvedInConnection := parent == bridgeLastResponseID && bridgeReplayInputExists && len(bridgeReplayInput) > 0
-				resolvedBoundAPIKey := turn == 1 &&
-					account != nil &&
-					account.IsOpenAIApiKey() &&
-					!s.isOpenAIWSStoreDisabledInRequestRaw(currentBridgePayload.payloadRaw, account) &&
-					stateStore != nil &&
-					func() bool {
+			storedParentID := ""
+			if needsBridgeReplay && account.Platform != PlatformGrok {
+				parent := currentBridgePayload.previousResponseID
+				if parent != "" && account.IsOpenAIApiKey() && !s.isOpenAIWSStoreDisabledInRequestRaw(currentBridgePayload.payloadRaw, account) {
+					switch {
+					case turn == 1 && stateStore != nil:
 						boundAccountID, getErr := stateStore.GetResponseAccount(ctx, groupID, parent)
-						return getErr == nil && boundAccountID == account.ID
-					}()
-				if !resolvedInConnection && !resolvedBoundAPIKey && (account == nil || account.Platform != PlatformGrok) {
+						if getErr == nil && boundAccountID == account.ID {
+							storedParentID = parent
+						}
+					case bridgeRequiresStoredParent && parent == bridgeLastResponseID:
+						storedParentID = parent
+					}
+				}
+				resolvedLocally := !bridgeRequiresStoredParent && parent == bridgeLastResponseID && bridgeReplayInputExists && len(bridgeReplayInput) > 0
+				if storedParentID == "" && !resolvedLocally && (parent != "" || bridgeRequiresStoredParent) {
 					return NewOpenAIWSLocalCloseError(
 						coderws.StatusPolicyViolation,
 						"previous_response_id cannot be resolved on this connection; resend full input without previous_response_id",
@@ -745,7 +750,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			var turnReplayInputExists, turnAccountFailoverInputExists bool
 			var turnItems []json.RawMessage
 			var turnItemsExists, turnItemsParsed bool
-			cacheTurn := ResponsesWSBridgeReplayInputFits(currentBridgePayload.payloadRaw, ResponsesWSBridgeHistoryLimit)
+			cacheTurn := storedParentID == "" && ResponsesWSBridgeReplayInputFits(currentBridgePayload.payloadRaw, ResponsesWSBridgeHistoryLimit)
 			if cacheTurn {
 				items, exists, extractErr := openAIWSExtractNormalizedInputSequence(currentBridgePayload.payloadRaw)
 				if extractErr != nil {
@@ -764,10 +769,10 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					turnBytes := ResponsesWSBridgeReplayUnionBytes(turnReplayInput, turnAccountFailoverInput)
 					cacheTurn = history.resize(turnBytes)
 				}
-			} else {
+			} else if storedParentID == "" {
 				history.budget.LogLimit(openAIWSLegacyBridgeHistoryPath, "connection")
 			}
-			if !cacheTurn {
+			if !cacheTurn && storedParentID == "" {
 				if needsBridgeReplay {
 					return NewResponsesWSBridgeHistoryCloseError()
 				}
@@ -817,10 +822,13 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					return fmt.Errorf("resolve Grok websocket cache identity: %w", err)
 				}
 			}
-			collector := &openAIWSToolCallReplayCollector{
-				all:      openAIWSReplayOutput{reserve: history.reserve},
-				reserve:  history.reserve,
-				disabled: !cacheTurn,
+			bridgeTurn := &openAIWSHTTPBridgeTurnState{
+				storedParentID: storedParentID,
+				collector: openAIWSToolCallReplayCollector{
+					all:      openAIWSReplayOutput{reserve: history.reserve},
+					reserve:  history.reserve,
+					disabled: !cacheTurn,
+				},
 			}
 			result, bridgeErr := s.proxyOpenAIWSHTTPBridgeTurn(
 				ctx,
@@ -835,18 +843,26 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				currentBridgePayload.imageInputSize,
 				grokCacheIdentity,
 				turn,
-				collector,
+				bridgeTurn,
 				writeClientMessage,
 			)
 			if bridgeErr != nil && isOpenAIWSSessionPreempted(ctx) {
 				return errOpenAIWSSessionPreempted
+			}
+			if result != nil {
+				result.RequestedReasoningEffort = currentBridgePayload.requestedReasoningEffort
 			}
 			if hooks != nil && hooks.AfterTurn != nil {
 				hooks.AfterTurn(turn, result, bridgeErr)
 			}
 			if bridgeErr != nil {
 				var failoverErr *UpstreamFailoverError
-				if turn > 1 && errors.As(bridgeErr, &failoverErr) && failoverErr != nil {
+				if (turn > 1 || storedParentID != "") && errors.As(bridgeErr, &failoverErr) && failoverErr != nil {
+					if storedParentID != "" {
+						// An empty current-turn retry payload tells the handler that
+						// replay on a different account is unsafe, even on turn one.
+						return newOpenAIWSCurrentTurnFailoverError(bridgeErr, nil)
+					}
 					retryPayload, retrySafe, retryPayloadErr := buildOpenAIWSCurrentTurnRetryPayload(
 						currentBridgePayload.accountIdentitySourceRaw,
 						turnAccountFailoverInput,
@@ -866,8 +882,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			if result == nil {
 				return errors.New("websocket http bridge turn result is nil")
 			}
-			historyLost = !cacheTurn || collector.overflow
-			if historyLost {
+			bridgeRequiresStoredParent = storedParentID != ""
+			historyLost = !bridgeRequiresStoredParent && (!cacheTurn || bridgeTurn.collector.overflow)
+			if historyLost || bridgeRequiresStoredParent {
 				bridgeReplayInput, bridgeAccountFailoverInput = nil, nil
 				bridgeReplayInputExists, bridgeAccountFailoverInputExists = false, false
 				history.resize(0)
@@ -1846,7 +1863,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					truncateOpenAIWSLogValue(expectedPrev, openAIWSIDValueMaxLen),
 					hasFunctionCallOutput,
 				)
-			} else if !shouldKeepPreviousResponseID && !lastTurnReplayInputComplete {
+			} else if !shouldKeepPreviousResponseID && !currentTurnReplayInputComplete {
 				logOpenAIWSModeInfo(
 					"ingress_ws_prev_response_strict_eval account_id=%d turn=%d conn_id=%s action=keep_previous_response_id reason=%s drop_reason=incomplete_replay_history previous_response_id=%s expected_previous_response_id=%s has_function_call_output=%v",
 					account.ID,
