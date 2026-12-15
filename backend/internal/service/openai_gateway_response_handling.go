@@ -2007,7 +2007,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 	// Prefer real framing over the Content-Type. Some providers send a full
 	// JSON response with a text/event-stream header even when stream=false.
 	if bodyLooksLikeSSE && (isEventStreamResponse(resp.Header) || (account != nil && account.Type == AccountTypeOAuth)) {
-		return s.handleSSEToJSONWithWebChatCapture(ctx, resp, c, body, originalModel, mappedModel, stop)
+		return s.handleSSEToJSONWithContext(ctx, resp, c, account, body, originalModel, mappedModel, stop)
 	}
 	if account != nil && account.IsGrok() && isOpenAIResponsesCompactPath(c) {
 		body, err = convertGrokResponseToOpenAICompact(body)
@@ -2019,7 +2019,7 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 	usageValue, usageOK := extractOpenAIUsageFromJSONBytes(body)
 	if !usageOK {
 		if bodyLooksLikeSSE || isEventStreamResponse(resp.Header) {
-			return s.handleSSEToJSONWithWebChatCapture(ctx, resp, c, body, originalModel, mappedModel, stop)
+			return s.handleSSEToJSONWithContext(ctx, resp, c, account, body, originalModel, mappedModel, stop)
 		}
 		stop()
 		return nil, newOpenAIIncompleteChatStreamFailover(resp, "invalid upstream Responses JSON response")
@@ -2078,10 +2078,6 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 		imageOutputSizes: collectOpenAIResponseImageOutputSizesFromJSONBytes(body),
 		imageResults:     imageResults,
 	}, nil
-}
-
-func (s *OpenAIGatewayService) handleSSEToJSONWithWebChatCapture(ctx context.Context, resp *http.Response, c *gin.Context, body []byte, originalModel, mappedModel string, stopBeforeWrite ...func()) (*openaiNonStreamingResult, error) {
-	return s.handleSSEToJSONWithContext(ctx, resp, c, nil, body, originalModel, mappedModel, stopBeforeWrite...)
 }
 
 func isEventStreamResponse(header http.Header) bool {
