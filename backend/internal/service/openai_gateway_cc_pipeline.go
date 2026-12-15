@@ -679,8 +679,8 @@ func (s *OpenAIGatewayService) readCCUpstreamJSONResponse(
 	return &ccResp, parsedUsage, sawUsageObject, nil
 }
 
-// writeOpenAIResponsesFallbackError 以 /v1/responses 回退路径的既有错误格式回写
-// （裸 error 对象；不调用 MarkResponseCommitted，与原内联写法保持一致）。
+// writeOpenAIResponsesFallbackError 标记响应已提交。排队心跳已启动 SSE 时发送
+// response.failed 终止事件，否则返回原有的 HTTP 状态码和 JSON 错误。
 func writeOpenAIResponsesFallbackError(c *gin.Context, statusCode int, errType, message string) {
 	MarkResponseCommitted(c)
 	if openAIErrorRequiresSSE(c) {
