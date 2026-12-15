@@ -116,7 +116,9 @@ func TestPassthroughErrorAfterSSEKeepaliveUsesFailureEvent(t *testing.T) {
 	} {
 		c, rec := newPassthroughKeepaliveTestContext(t)
 		stop := startOpenAISSEKeepalive(c, time.Hour)
-		require.True(t, c.MustGet(openAICompactSSEKeepaliveKey).(*openAICompactSSEKeepalive).beat())
+		timer, ok := c.MustGet(openAICompactSSEKeepaliveKey).(*openAICompactSSEKeepalive)
+		require.True(t, ok)
+		require.True(t, timer.beat())
 		stop()
 		write(c)
 		require.Equal(t, http.StatusOK, rec.Code)

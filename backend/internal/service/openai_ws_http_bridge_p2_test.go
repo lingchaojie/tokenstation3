@@ -229,7 +229,7 @@ func TestOpenAIWSHTTPBridgeStoredParentAndLocalReplay(t *testing.T) {
 					done <- err
 					return
 				}
-				defer conn.CloseNow()
+				defer func() { _ = conn.CloseNow() }()
 				_, first, err := conn.Read(ctx)
 				if err != nil {
 					done <- err
@@ -242,7 +242,7 @@ func TestOpenAIWSHTTPBridgeStoredParentAndLocalReplay(t *testing.T) {
 			defer server.Close()
 			client, _, err := coderws.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
 			require.NoError(t, err)
-			defer client.CloseNow()
+			defer func() { _ = client.CloseNow() }()
 			for i, parent := range tc.parents {
 				field := ""
 				if parent != "" {
