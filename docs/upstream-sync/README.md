@@ -18,6 +18,7 @@ KIRO 归档记录固定范围、能力取舍和参考点推进状态。
 
 | 日期 | 上游版本或审计范围 | 文档 |
 |---|---|---|
+| 2026-12-15 | v0.2.29 定向接入 GPT-6.3 Astra、OpenAI 网关、Codex 及安全修复 | [2026-12-15-gpt63-focused-integration.md](./2026-12-15-gpt63-focused-integration.md) |
 | 2026-11-26 | KIRO 语义同步（`6ba76ea1` → `1f5a9f2e`，dev 7 项检查通过） | [2026-11-26-kiro-6ba76ea1-1f5a9f2e.md](./2026-11-26-kiro-6ba76ea1-1f5a9f2e.md) |
 | 2026-11-19 | v0.2.23 后续节点 `2af3f1e15c98`（11 月 21 日已推送至 `dev`，合并提交七项检查通过） | [2026-11-19-sub2api-0.2.23-2af3.md](./2026-11-19-sub2api-0.2.23-2af3.md) |
 | 2026-11-19 | v0.2.23 定向接入 GPT-6.2 Sol/Astra 与 Codex Headers（无全量合并、未部署） | [2026-11-19-gpt62-focused-integration.md](./2026-11-19-gpt62-focused-integration.md) |
