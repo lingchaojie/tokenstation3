@@ -1582,6 +1582,27 @@ func TestStreamRawChatCompletions_FlushesBeforeWaitingForUpstream(t *testing.T) 
 }
 
 // 上游 200 后一个字节都不发也不断连：间隔超时后响应头仍未提交，应换号重试。
+type chatIdleTimeoutCounter struct {
+	TimeoutCounterCache
+	calls int
+}
+
+func (c *chatIdleTimeoutCounter) IncrementTimeoutCount(_ context.Context, _ int64, _ int) (int64, error) {
+	c.calls++
+	return int64(c.calls), nil
+}
+
+func attachChatIdleCounter(svc *OpenAIGatewayService) *chatIdleTimeoutCounter {
+	counter := &chatIdleTimeoutCounter{}
+	svc.rateLimitService = &RateLimitService{
+		timeoutCounterCache: counter,
+		settingService: &SettingService{settingRepo: newMemorySettingRepo(map[string]string{
+			SettingKeyStreamTimeoutSettings: `{"enabled":true,"action":"temp_unsched","threshold_count":3,"threshold_window_minutes":10,"temp_unsched_minutes":5}`,
+		})},
+	}
+	return counter
+}
+
 func TestForwardAsRawChatCompletions_StreamIdleBeforeOutputTriggersFailover(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -1597,6 +1618,7 @@ func TestForwardAsRawChatCompletions_StreamIdleBeforeOutputTriggersFailover(t *t
 		Body:       newHangingUpstreamBody(t, ""),
 	}}
 	svc := &OpenAIGatewayService{cfg: ccIdleTimeoutTestConfig(1), httpUpstream: upstream}
+	counter := attachChatIdleCounter(svc)
 
 	var result *OpenAIForwardResult
 	var err error
@@ -1612,6 +1634,7 @@ func TestForwardAsRawChatCompletions_StreamIdleBeforeOutputTriggersFailover(t *t
 	require.True(t, failoverErr.ShouldRetryNextAccount())
 	require.False(t, c.Writer.Written(), "换号重试前不得提交 200 响应头")
 	require.Empty(t, rec.Body.String())
+	require.Equal(t, 1, counter.calls)
 }
 
 // 已向客户端写出内容后上游挂住：不能再 failover，按带类型的上游读错误结束，
@@ -1632,6 +1655,7 @@ func TestForwardAsRawChatCompletions_StreamIdleAfterOutputFailsRequest(t *testin
 		Body:       newHangingUpstreamBody(t, frames),
 	}}
 	svc := &OpenAIGatewayService{cfg: ccIdleTimeoutTestConfig(1), httpUpstream: upstream}
+	counter := attachChatIdleCounter(svc)
 
 	var result *OpenAIForwardResult
 	var err error
@@ -1649,6 +1673,7 @@ func TestForwardAsRawChatCompletions_StreamIdleAfterOutputFailsRequest(t *testin
 	require.NotNil(t, result.FirstTokenMs)
 	require.Contains(t, rec.Body.String(), `"content":"half an ans"`)
 	require.NotContains(t, rec.Body.String(), "data: [DONE]")
+	require.Equal(t, 1, counter.calls)
 }
 
 // 终止信号（finish_reason + usage）已到、上游只是不关连接：间隔超时后按正常收流计费。
@@ -1669,6 +1694,7 @@ func TestForwardAsRawChatCompletions_StreamIdleAfterTerminalChunkKeepsUsage(t *t
 		Body:       newHangingUpstreamBody(t, frames),
 	}}
 	svc := &OpenAIGatewayService{cfg: ccIdleTimeoutTestConfig(1), httpUpstream: upstream}
+	counter := attachChatIdleCounter(svc)
 
 	var result *OpenAIForwardResult
 	var err error
@@ -1681,6 +1707,7 @@ func TestForwardAsRawChatCompletions_StreamIdleAfterTerminalChunkKeepsUsage(t *t
 	require.Equal(t, 4, result.Usage.InputTokens)
 	require.Equal(t, 3, result.Usage.OutputTokens)
 	require.Contains(t, rec.Body.String(), `"content":"done"`)
+	require.Equal(t, 0, counter.calls)
 }
 
 // 启用间隔上限时，数据持续到达的慢流不得被截断，且已到达的事件照常 flush 给客户端。

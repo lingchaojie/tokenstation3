@@ -181,6 +181,9 @@ func (s *OpenAIGatewayService) forwardAnthropicViaRawChatCompletions(
 	if clientStream {
 		streamOwnsResponseBody = true
 		result, forwardErr = s.streamChatCompletionsAsAnthropic(ctx, c, resp, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
+		if errors.Is(forwardErr, errProviderStreamIdleTimeout) && s.rateLimitService != nil && ctx.Err() == nil {
+			s.rateLimitService.HandleStreamTimeout(ctx, account, upstreamModel)
+		}
 	} else {
 		result, forwardErr = s.bufferChatCompletionsAsAnthropic(c, resp, originalModel, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
 	}

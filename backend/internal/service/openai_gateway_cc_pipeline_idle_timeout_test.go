@@ -139,6 +139,7 @@ func TestForwardResponses_ChatFallbackStreamIdleTimeoutSkipsFinalize(t *testing.
 		Body:       newHangingUpstreamBody(t, frames),
 	}}
 	svc := &OpenAIGatewayService{cfg: ccIdleTimeoutTestConfig(1), httpUpstream: upstream}
+	counter := attachChatIdleCounter(svc)
 
 	var result *OpenAIForwardResult
 	var err error
@@ -155,4 +156,5 @@ func TestForwardResponses_ChatFallbackStreamIdleTimeoutSkipsFinalize(t *testing.
 	out := rec.Body.String()
 	require.Contains(t, out, `"delta":"he"`)
 	require.NotContains(t, out, "event: response.completed")
+	require.Equal(t, 1, counter.calls)
 }

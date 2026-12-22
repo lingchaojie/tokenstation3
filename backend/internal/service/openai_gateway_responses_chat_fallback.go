@@ -164,6 +164,9 @@ func (s *OpenAIGatewayService) forwardResponsesViaRawChatCompletions(
 	if clientStream {
 		streamOwnsResponseBody = true
 		result, forwardErr = s.streamChatCompletionsAsResponses(ctx, c, resp, originalModel, customTools, functionTools, toolSearch, namespaceTools, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
+		if errors.Is(forwardErr, errProviderStreamIdleTimeout) && s.rateLimitService != nil && ctx.Err() == nil {
+			s.rateLimitService.HandleStreamTimeout(ctx, account, upstreamModel)
+		}
 	} else {
 		result, forwardErr = s.bufferChatCompletionsAsResponses(c, resp, originalModel, customTools, functionTools, toolSearch, namespaceTools, billingModel, upstreamModel, reasoningEffort, serviceTier, startTime)
 	}

@@ -525,6 +525,9 @@ scanLoop:
 			if terminal.Terminated() {
 				break scanLoop
 			}
+			if s.rateLimitService != nil && ctx.Err() == nil {
+				s.rateLimitService.HandleStreamTimeout(ctx, account, upstreamModel)
+			}
 			if staged.committed || clientDisconnected || semanticOutput {
 				recordOpenAIRawStreamTruncation(c, account, requestID, errProviderStreamIdleTimeout, "http_error")
 				return result(), newOpenAIUpstreamStreamReadError(errProviderStreamIdleTimeout)
