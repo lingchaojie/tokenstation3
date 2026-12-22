@@ -6746,6 +6746,9 @@ func (s *SettingService) GetOpenAICodexClientVersion(ctx context.Context) string
 		version := NormalizeCodexClientVersion(values[SettingKeyOpenAICodexClientVersion])
 		if version == "" {
 			version = NormalizeCodexClientVersion(values[SettingKeyOpenAICodexClientVersionSynced])
+			if version != "" && CompareVersions(version, fallback) < 0 {
+				version = fallback
+			}
 		}
 		if version == "" {
 			version = fallback

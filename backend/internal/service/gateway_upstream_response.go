@@ -1626,6 +1626,7 @@ func extractSSEUsagePatchFromGJSON(event gjson.Result) *sseUsagePatch {
 		// distinguish an explicit aggregate from a value derived from details.
 		patch.hasInputTokens = true
 		patch.inputTokens = int(usage.Get("input_tokens").Int())
+		setInt("output_tokens", &patch.outputTokens, &patch.hasOutputTokens, false)
 		setInt("cache_creation_input_tokens", &patch.cacheCreationInputTokens, &patch.hasCacheCreationInput, true)
 		setInt("cache_read_input_tokens", &patch.cacheReadInputTokens, &patch.hasCacheReadInput, true)
 	case "message_delta":
