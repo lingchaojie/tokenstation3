@@ -23,8 +23,17 @@
 
 ## 验证
 
-- 前端使用 pnpm 9.15.9 冻结安装，通过 `pnpm run lint:check`、`pnpm run typecheck`、`pnpm run build`。用 `pnpm exec vitest run --maxWorkers=4 --minWorkers=1` 运行 462 个文件，共 3,930 个测试通过。
+- 前端使用 pnpm 9.15.9 冻结安装，通过 `pnpm run lint:check`、`pnpm run typecheck`、`pnpm run build`。用 `pnpm exec vitest run --maxWorkers=4 --minWorkers=1` 运行 462 个文件，共 3,932 个测试通过。
 - 后端 `make check-generate` 通过，Ent 与 Wire 无漂移。`make build` 通过。最初的全量单测暴露了 Grok 最终 HTTP 400 未上报的问题，修复后真实处理器的调度与归档回归通过。
+- 后端业务代码 `bd561249f` 通过 `go test -timeout=20m -tags=unit -p 3 ./...`（69 个含测试的包）和 `go test -timeout=20m -tags=integration -p 3 ./...`（62 个含测试的包），两轮均包含 service。两套使用独立的 Go 测试进程与临时文件，仓储集成测试使用本地测试容器。前端依赖安装、构建与后端生成任务均已结束。
+- `f0877b2cb` 通过 `make build`，golangci-lint v2.14.0 的 `run --timeout=30m --concurrency=2 ./...` 报告 0 个问题。完整差异通过 `git diff --check`。
+
+### 复核记录
+
+- 代码候选 `bd561249f78637c9ad68b4b68ae05040dad5dae5` 通过独立复审。此次检查覆盖从开发基线起的 145 个文件，含 128 个后端文件、12 个前端文件和 5 个文档。最后一处静态检查修正 `f0877b2cb` 仅将一条内部错误字符串的首字母改为小写。
+- 复审补充的回归覆盖正 Content-Length、没有文本增量的 Messages 终帧，跨标签页登录后旧请求收到 401 或 503，普通 HTTP 400 的归档与调度，缺失嵌套状态的失败帧及外层声称成功但嵌套失败的响应。额外校验原有 8 MiB 暂存上限，丢弃的前置心跳仍占用限额。
+- 在 `25e1c3808` 的独立后端源码副本执行 `go test -p 2 -race -tags=unit ./internal/service`，限定并发账号映射、OpenAI OAuth 刷新及版本缓存，10 个顶层用例通过。后续未修改这些实现。
+- `bd561249f` 的 47 个定向测试通过。一次集成运行的 WebSocket 连接等待计时低于断言阈值，单独运行 `TestOpenAIWSConnPool_AcquireQueueWaitMetrics` 20 次通过。早期压力较高的单元运行还出现过大请求超时和分配计数异常。中止或失败的运行不计入通过结果。最终两套全量测试复跑均通过。错误字符串大小写修正后，再次单独运行 WebSocket 排队计时、大帧处理、会话隔离、分配增长及 Anthropic 暂存上限等 6 个用例，全部通过。
 
 ## 发布与回滚
 
