@@ -544,8 +544,15 @@ func TestGetOpenAICodexCanonicalUserAgentOutboundIdentity(t *testing.T) {
 
 func TestCodexVersionFloorAfterSettingsWrite(t *testing.T) {
 	svc := &SettingService{}
+	cachedVersion := func() string {
+		t.Helper()
+		cached, ok := svc.openAICodexVersionCache.Load().(*cachedOpenAICodexClientVersion)
+		require.True(t, ok)
+		require.NotNil(t, cached)
+		return cached.version
+	}
 	svc.refreshCachedSettings(&SystemSettings{OpenAICodexClientVersionSynced: "0.146.0"})
-	require.Equal(t, codexCLIVersion, svc.openAICodexVersionCache.Load().(*cachedOpenAICodexClientVersion).version)
+	require.Equal(t, codexCLIVersion, cachedVersion())
 	svc.refreshCachedSettings(&SystemSettings{OpenAICodexClientVersion: "0.150.0"})
-	require.Equal(t, "0.150.0", svc.openAICodexVersionCache.Load().(*cachedOpenAICodexClientVersion).version)
+	require.Equal(t, "0.150.0", cachedVersion())
 }

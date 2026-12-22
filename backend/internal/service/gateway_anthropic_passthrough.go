@@ -870,9 +870,9 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 				}
 				if data, ok := extractAnthropicSSEDataLine(outputLine); ok {
 					if pendingData.Len() > 0 {
-						pendingData.WriteByte('\n')
+						_ = pendingData.WriteByte('\n')
 					}
-					pendingData.WriteString(strings.TrimSpace(data))
+					_, _ = pendingData.WriteString(strings.TrimSpace(data))
 				}
 				inPartialEvent = true
 				continue
