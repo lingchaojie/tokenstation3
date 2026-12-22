@@ -118,6 +118,20 @@ func TestNonStreamingSSEToJSON_NonRetryableFailedEventWritesDeterministicClientE
 		wantMsg   string
 	}{
 		{
+			name:      "nested_failure_on_completed",
+			eventType: "response.completed",
+			data:      `{"type":"response.completed","response":{"status":"failed","error":{"type":"invalid_request_error","code":"invalid_prompt","message":"Invalid json_object prompt"}}}`,
+			wantCode:  "invalid_prompt",
+			wantMsg:   "Invalid json_object prompt",
+		},
+		{
+			name:      "nested_failure_on_done",
+			eventType: "response.done",
+			data:      `{"type":"response.done","response":{"status":"failed","error":{"type":"invalid_request_error","code":"invalid_prompt","message":"Invalid json_object prompt"}}}`,
+			wantCode:  "invalid_prompt",
+			wantMsg:   "Invalid json_object prompt",
+		},
+		{
 			name:      "json_object_missing_word_bare_error",
 			eventType: "error",
 			data:      `{"type":"error","error":{"type":"invalid_request_error","message":"Response input messages must contain the word 'json' in some form to use 'text.format' of type 'json_object'."}}`,
@@ -535,6 +549,14 @@ func TestOpenAICompatNonStreaming_DeterministicClientFailedResponseReturns400(t 
 		name       string
 		ssePayload string
 	}{
+		{
+			name:       "failed_without_redundant_status",
+			ssePayload: string(sseTerminalBody("response.failed", `{"type":"response.failed","response":{"error":{"type":"invalid_request_error","code":"invalid_prompt","message":"Invalid json_object prompt"}}}`)) + "\n\n",
+		},
+		{
+			name:       "bare_error_with_nested_response",
+			ssePayload: string(sseTerminalBody("error", `{"type":"error","response":{"error":{"type":"invalid_request_error","code":"invalid_prompt","message":"Invalid json_object prompt"}}}`)) + "\n\n",
+		},
 		{
 			name: "response_failed_with_code",
 			ssePayload: strings.Join([]string{

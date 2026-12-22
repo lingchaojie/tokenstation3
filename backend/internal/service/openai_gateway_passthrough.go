@@ -3053,7 +3053,7 @@ func (s *OpenAIGatewayService) handlePassthroughSSEToJSONWithAccountContext(ctx 
 	stop := compactStopFunc(stopBeforeWrite...)
 	bodyText := string(body)
 	terminalType, terminalPayload, terminalOK := extractOpenAISSETerminalEvent(bodyText)
-	if terminalOK && (terminalType == "response.failed" || terminalType == "error") {
+	if terminalOK && openAIResponsesBufferedTerminalFailed(terminalType, terminalPayload) {
 		msg := extractOpenAISSEErrorMessage(terminalPayload)
 		if msg == "" {
 			msg = "Upstream compact response failed"

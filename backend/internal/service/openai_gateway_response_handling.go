@@ -2149,7 +2149,7 @@ func (s *OpenAIGatewayService) handleSSEToJSONWithContext(ctx context.Context, r
 	stop := compactStopFunc(stopBeforeWrite...)
 	bodyText := string(body)
 	terminalType, terminalPayload, terminalOK := extractOpenAISSETerminalEvent(bodyText)
-	if terminalOK && (terminalType == "response.failed" || terminalType == "error") {
+	if terminalOK && openAIResponsesBufferedTerminalFailed(terminalType, terminalPayload) {
 		msg := extractOpenAISSEErrorMessage(terminalPayload)
 		if msg == "" {
 			msg = "Upstream compact response failed"
@@ -2244,6 +2244,19 @@ func (s *OpenAIGatewayService) handleSSEToJSONWithContext(ctx context.Context, r
 		imageOutputSizes: collectOpenAIImageOutputSizesFromSSEBody(bodyText),
 		imageResults:     imageResults,
 	}, nil
+}
+
+// Keep incomplete and cancelled responses intact. Only explicit failures
+// need the same error handling as response.failed on buffered requests.
+func openAIResponsesBufferedTerminalFailed(eventType string, payload []byte) bool {
+	switch eventType {
+	case "response.failed", "error":
+		return true
+	case "response.completed", "response.done":
+		return strings.EqualFold(strings.TrimSpace(gjson.GetBytes(payload, "response.status").String()), "failed")
+	default:
+		return false
+	}
 }
 
 func extractOpenAISSETerminalEvent(body string) (string, []byte, bool) {

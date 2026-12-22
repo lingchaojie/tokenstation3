@@ -888,21 +888,25 @@ func openAICompatTerminalResponse(event *apicompat.ResponsesStreamEvent, payload
 	if event == nil {
 		return nil
 	}
-	if event.Response != nil {
-		return event.Response
-	}
 	switch strings.TrimSpace(event.Type) {
 	case "response.failed", "error":
-		message := extractOpenAISSEErrorMessage(payload)
-		if message == "" {
-			message = "Upstream response failed"
+		// Some providers omit the nested status and put the error at the top
+		// level. Preserve any response metadata, including already billed usage.
+		response := event.Response
+		if response == nil {
+			response = &apicompat.ResponsesResponse{}
 		}
-		return &apicompat.ResponsesResponse{
-			Status: "failed",
-			Error:  &apicompat.ResponsesError{Code: event.Code, Message: message},
+		response.Status = "failed"
+		if response.Error == nil {
+			message := extractOpenAISSEErrorMessage(payload)
+			if message == "" {
+				message = "Upstream response failed"
+			}
+			response.Error = &apicompat.ResponsesError{Code: event.Code, Message: message}
 		}
+		return response
 	default:
-		return nil
+		return event.Response
 	}
 }
 
