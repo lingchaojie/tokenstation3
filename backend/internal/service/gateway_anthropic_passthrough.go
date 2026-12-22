@@ -642,6 +642,7 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 	pendingIsError := func() bool {
 		return strings.EqualFold(pendingEventName, "error") || gjson.Get(pendingData.String(), "type").String() == "error"
 	}
+	var preambleBytes int64
 	pendingEventBytes := 0
 	takePendingEvent := func() *openAIFirstOutputStage {
 		stage := pendingEventOutput
@@ -709,6 +710,15 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 			}
 			observer.ObserveAnthropic([]byte(data))
 			s.parseSSEUsagePassthrough(data, usage)
+		}
+
+		// Count discarded pings and comments against the same aggregate budget
+		// as buffered events. A busy but silent upstream must not wait forever.
+		if !semanticOutput && !stageCommitted {
+			if eventStage.Buffered() > openAIFirstOutputStageMaxBytes-preambleBytes {
+				return errors.Join(fmt.Errorf("Anthropic SSE preamble exceeded %d bytes", openAIFirstOutputStageMaxBytes), eventStage.Close())
+			}
+			preambleBytes += eventStage.Buffered()
 		}
 
 		// Ignore transport-only preludes until the first provider message.
