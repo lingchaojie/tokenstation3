@@ -15,6 +15,8 @@ describe('formatWebChatModelName', () => {
     ['claude-opus-4-5-20251101', 'Claude Opus 4.5'],
     ['claude-sonnet-4-5-20250929-thinking', 'Claude Sonnet 4.5'],
     ['claude-sonnet-5-thinking', 'Claude Sonnet 5'],
+    ['claude-opus-5-6', 'Claude Opus 5.6'],
+    ['claude-sonnet-5-6-thinking', 'Claude Sonnet 5.6'],
     ['claude-fable-5', 'Claude Fable 5'],
     ['claude-fable-5-thinking', 'Claude Fable 5'],
     ['claude-3-5-haiku-20241022', 'Claude Haiku 3.5'],

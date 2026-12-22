@@ -983,7 +983,7 @@ describe('UseKeyModal', () => {
 
   it.each([
     { platform: 'openai', provider: 'linx-openai', defaultID: 'gpt-6.1-sol', otherID: 'gpt-5.4-mini' },
-    { platform: 'anthropic', provider: 'linx-claude', defaultID: 'claude-sonnet-4-6', otherID: 'claude-opus-5-5' }
+    { platform: 'anthropic', provider: 'linx-claude', defaultID: 'claude-sonnet-4-6', otherID: 'claude-opus-5-6' }
   ] as const)('generates the OpenCode V2 $platform picker from the current Key catalog', async ({ platform, provider, defaultID, otherID }) => {
     const manifest = { models: [
       codexModel(otherID),

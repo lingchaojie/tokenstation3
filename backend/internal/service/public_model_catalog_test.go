@@ -129,7 +129,7 @@ func TestPublicModelCatalog_IncludesClaude5ModelsInReleaseOrder(t *testing.T) {
 		require.ElementsMatch(t, []string{"chat", "reasoning", "vision input", "tool use", "prompt caching"}, model.Features)
 		require.Equal(t, want.releasedAt, model.ReleasedAt)
 		require.Equal(t, "confirmed", model.ReleaseStatus)
-		require.Equal(t, "2026-12-15", model.UpdatedAt)
+		require.Equal(t, "2026-12-22", model.UpdatedAt)
 		require.Equal(t, 1_000_000, model.ContextWindow)
 		require.Equal(t, want.sourceURL, model.SourceURL)
 		require.Equal(t, want.contextSourceURL, model.ContextSourceURL)
@@ -151,8 +151,8 @@ func TestPublicModelCatalog_IncludesClaude5ModelsInReleaseOrder(t *testing.T) {
 	}
 
 	require.Len(t, found, len(expected))
-	require.GreaterOrEqual(t, len(anthropicModelNames), 5)
-	require.Equal(t, []string{"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1", "claude-opus-5"}, anthropicModelNames[:5])
+	require.GreaterOrEqual(t, len(anthropicModelNames), 7)
+	require.Equal(t, []string{"claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1", "claude-opus-5"}, anthropicModelNames[:7])
 }
 
 func TestPublicModelCatalog_IncludesGPT56VariantsInReleaseOrder(t *testing.T) {
@@ -192,7 +192,7 @@ func TestPublicModelCatalog_IncludesGPT56VariantsInReleaseOrder(t *testing.T) {
 		require.ElementsMatch(t, []string{"chat", "reasoning", "vision input", "tool use", "prompt caching"}, model.Features)
 		require.Equal(t, "2026-07-09", model.ReleasedAt)
 		require.Equal(t, "confirmed", model.ReleaseStatus)
-		require.Equal(t, "2026-12-15", model.UpdatedAt)
+		require.Equal(t, "2026-12-22", model.UpdatedAt)
 		require.Equal(t, 1_050_000, model.ContextWindow)
 		require.Equal(t, sourceOpenAI, model.SourceURL)
 		require.Equal(t, contextSourceOpenAI, model.ContextSourceURL)
@@ -230,7 +230,7 @@ func TestPublicModelCatalog_IncludesGPT6AstraWithOfficialPricing(t *testing.T) {
 	require.ElementsMatch(t, []string{"chat", "reasoning", "vision input", "tool use", "prompt caching"}, astra.Features)
 	require.Equal(t, "2026-09-05", astra.ReleasedAt)
 	require.Equal(t, "confirmed", astra.ReleaseStatus)
-	require.Equal(t, "2026-12-15", astra.UpdatedAt)
+	require.Equal(t, "2026-12-22", astra.UpdatedAt)
 	require.Equal(t, 1_050_000, astra.ContextWindow)
 	require.Equal(t, "https://developers.openai.com/api/docs/models/gpt-6-astra", astra.SourceURL)
 	require.Equal(t, astra.SourceURL, astra.ContextSourceURL)
@@ -272,7 +272,7 @@ func TestPublicModelCatalog_Fall2026ModelMetadata(t *testing.T) {
 			model, ok := models[tt.name]
 			require.True(t, ok, "missing base model %s", tt.name)
 			require.Equal(t, tt.releasedAt, model.ReleasedAt)
-			require.Equal(t, "2026-12-15", model.UpdatedAt)
+			require.Equal(t, "2026-12-22", model.UpdatedAt)
 			require.Equal(t, "confirmed", model.ReleaseStatus)
 			require.Equal(t, "confirmed", model.PriceStatus)
 			require.Equal(t, tt.context, model.ContextWindow)
@@ -332,7 +332,7 @@ func TestPublicModelCatalog_GPT62(t *testing.T) {
 			require.Contains(t, model.Pricing.PriceLines, priceLine("cache write", tc.write, "1M tokens"))
 			require.Contains(t, model.Pricing.Note, "Fast 2x")
 			require.Contains(t, model.Pricing.Note, "Ultra Fast 6x")
-			require.Equal(t, "2026-12-15", model.UpdatedAt)
+			require.Equal(t, "2026-12-22", model.UpdatedAt)
 		}
 		require.Equal(t, 1, count, tc.id)
 	}
@@ -364,4 +364,43 @@ func TestPublicModelCatalog_GPT63(t *testing.T) {
 		require.NotContains(t, m.Pricing.Note, "exempt")
 	}
 	require.Equal(t, 1, count)
+}
+
+func TestPublicModelCatalog_DecemberWebChatPricing(t *testing.T) {
+	models := map[string]PublicModelCatalogModel{}
+	for _, model := range PublicModelCatalogModelsForWebChat() {
+		models[model.ModelName] = model
+	}
+	for _, tt := range []struct {
+		model                string
+		input, output, cache float64
+	}{
+		{"claude-opus-5-6", 4, 20, 0.2}, {"claude-sonnet-5-6", 2, 10, 0.1},
+		{"glm-5.4", 1.4, 4.4, 0.26}, {"glm-5.3-flashx", 0.37, 1.25, 0.075},
+		{"glm-4.5v", 0.6, 1.8, 0.11}, {"glm-4.6v", 0.3, 0.9, 0.05},
+		{"glm-4.6v-flash", 0, 0, 0}, {"glm-4.6v-flashx", 0.04, 0.4, 0.004},
+		{"kimi-k3.1-pro", 2, 10, 0.2}, {"kimi-k3", 3, 15, 0.3}, {"kimi-k2.7-code", 0.95, 4, 0.19},
+		{"Kimi-k2.6", 0.95, 4, 0.16},
+		{"MiniMax-M4", 0.8, 3.1, 0.05},
+	} {
+		t.Run(tt.model, func(t *testing.T) {
+			m, ok := models[tt.model]
+			require.True(t, ok)
+			require.Equal(t, tt.input, *m.Pricing.InputPerMillion)
+			require.Equal(t, tt.output, *m.Pricing.OutputPerMillion)
+			require.Equal(t, tt.cache, *m.Pricing.CacheReadPerMillion)
+			if m.Provider == "anthropic" {
+				require.Equal(t, 1_000_000, m.ContextWindow)
+				require.Contains(t, m.Features, "vision input")
+				caps, err := NewWebChatCatalogCapabilityResolver(DefaultWebChatCatalogModels()).ResolveWebChatCapability(m.Provider, m.ModelName)
+				require.NoError(t, err)
+				require.True(t, caps.SupportsThinking)
+				require.True(t, caps.SupportsImageInput)
+				require.False(t, caps.SupportsImageGeneration)
+			}
+		})
+	}
+	for _, alias := range []string{"k3.1-pro", "kimi-k3.1-pro-highspeed", "MiniMax-M4-Highspeed", "claude-opus-5-6-high"} {
+		require.NotContains(t, models, alias)
+	}
 }

@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-const PublicModelCatalogUpdatedAt = "2026-12-15"
+const PublicModelCatalogUpdatedAt = "2026-12-22"
 
 type PublicModelCatalogResponse struct {
 	UpdatedAt string                       `json:"updated_at"`
@@ -55,6 +55,8 @@ type PublicModelCatalogPriceLine struct {
 }
 
 const (
+	sourceAnthropicOpus56   = "https://platform.claude.com/docs/en/models/opus-5-6/overview"
+	sourceAnthropicSonnet56 = "https://platform.claude.com/docs/en/models/sonnet-5-6/overview"
 	sourceAnthropicOpus55   = "https://platform.claude.com/docs/en/models/opus-5-5/overview"
 	sourceAnthropicSonnet55 = "https://platform.claude.com/docs/en/models/sonnet-5-5/overview"
 	sourceAnthropicHaiku55  = "https://platform.claude.com/docs/en/models/haiku-5-5/overview"
@@ -143,6 +145,8 @@ type modelReleaseInfo struct {
 }
 
 var publicModelReleaseInfoByModel = map[string]modelReleaseInfo{
+	"claude-opus-5-6":          {ReleasedAt: "2026-12-21", ReleaseStatus: "unverified"},
+	"claude-sonnet-5-6":        {ReleasedAt: "2026-12-21", ReleaseStatus: "unverified"},
 	"claude-opus-5-5":          {ReleasedAt: "2026-09-22", ReleaseStatus: "confirmed"},
 	"claude-sonnet-5-5":        {ReleasedAt: "2026-09-28", ReleaseStatus: "confirmed"},
 	"claude-haiku-5-5":         {ReleasedAt: "2026-10-07", ReleaseStatus: "confirmed"},
@@ -221,6 +225,10 @@ func imageFeatures(extra ...string) []string {
 }
 
 var publicModelCatalogModels = []PublicModelCatalogModel{
+	catalogModel("anthropic", "Anthropic", "claude-opus-5-6", "Claude Opus 5.6", textModalities(), "Claude Opus model for long-running agentic coding and knowledge work, with always-on adaptive reasoning.", 1000000, sourceAnthropicOpus56, textFeatures("vision input", "tool use", "prompt caching"),
+		withPriceLines(usdWithCache(4, 20, 0.2), priceLine("5m cache write", 5, "1M tokens"), priceLine("1h cache write", 8, "1M tokens")), "confirmed", sourceAnthropicOpus56),
+	catalogModel("anthropic", "Anthropic", "claude-sonnet-5-6", "Claude Sonnet 5.6", textModalities(), "Fast Claude Sonnet model for coding, agents, and knowledge work with adaptive reasoning.", 1000000, sourceAnthropicSonnet56, textFeatures("vision input", "tool use", "prompt caching"),
+		withPriceLines(usdWithCache(2, 10, 0.1), priceLine("5m cache write", 2.5, "1M tokens"), priceLine("1h cache write", 4, "1M tokens")), "confirmed", sourceAnthropicSonnet56),
 	catalogModel("anthropic", "Anthropic", "claude-opus-5-5", "Claude Opus 5.5", textModalities(), "Claude Opus model for long-running agentic coding and knowledge work, with always-on adaptive reasoning.", 1000000, sourceAnthropicOpus55, textFeatures("vision input", "tool use", "prompt caching"),
 		withPriceLines(usdWithCache(4, 20, 0.2), priceLine("5m cache write", 5, "1M tokens"), priceLine("1h cache write", 8, "1M tokens")), "confirmed", sourceAnthropicOpus55),
 	catalogModel("anthropic", "Anthropic", "claude-sonnet-5-5", "Claude Sonnet 5.5", textModalities(), "Fast Claude Sonnet model for coding, agents, and knowledge work with adaptive reasoning.", 1000000, sourceAnthropicSonnet55, textFeatures("vision input", "tool use", "prompt caching"),
@@ -296,6 +304,12 @@ var publicModelCatalogModels = []PublicModelCatalogModel{
 	catalogModel("gemini", "Gemini", "gemini-3-pro-image", "Gemini 3 Pro Image", imageModalities(), "Gemini Pro image generation model with multi-resolution count pricing.", 65536, contextSourceGemini, imageFeatures("multi-resolution"), withPriceLines(usd(0.5, 1.5), priceLine("Standard image", 0.4, "image"), priceLine("HD image", 0.4, "image"), priceLine("4K image", 0.5, "image")), "confirmed", sourceGemini),
 	catalogModel("qwen", "Alibaba Cloud", "qwen3.5-plus", "Qwen3.5 Plus", textModalities(), "Qwen Plus model with official tiered pricing by request context size.", 1000000, contextSourceQwen, textFeatures("vision input", "video input", "agentic coding"), withPriceLines(PublicModelCatalogPricing{Currency: "USD", Unit: "1M tokens"}, priceLine("0-256K input", 0.4, "1M tokens"), priceLine("0-256K output", 2.4, "1M tokens"), priceLine("256K-1M input", 0.5, "1M tokens"), priceLine("256K-1M output", 3, "1M tokens")), "confirmed", sourceQwen),
 	catalogModel("qwen", "Alibaba Cloud", "qwen3.6-plus", "Qwen3.6 Plus", textModalities(), "Qwen Plus model listed by the reference catalog; official per-model price is not published in the checked pricing table.", 1000000, contextSourceQwen, textFeatures("agentic coding"), pendingPricing(), "unverified", ""),
+	catalogModel("glm", "GLM", "glm-5.4", "GLM-5.4", textModalities(), "GLM model for reasoning and coding.", 0, "", textFeatures("prompt caching"), usdWithCache(1.4, 4.4, 0.26), "confirmed", sourceGLM),
+	catalogModel("glm", "GLM", "glm-5.3-flashx", "GLM-5.3-FlashX", textModalities(), "GLM FlashX model for low-latency chat and coding.", 0, "", textFeatures("prompt caching"), usdWithCache(0.37, 1.25, 0.075), "confirmed", sourceGLM),
+	catalogModel("glm", "GLM", "glm-4.5v", "GLM-4.5V", textModalities(), "GLM vision model for questions about images.", 0, "", textFeatures("vision input", "prompt caching"), usdWithCache(0.6, 1.8, 0.11), "confirmed", sourceGLM),
+	catalogModel("glm", "GLM", "glm-4.6v", "GLM-4.6V", textModalities(), "GLM vision model for image understanding.", 0, "", textFeatures("vision input", "prompt caching"), usdWithCache(0.3, 0.9, 0.05), "confirmed", sourceGLM),
+	catalogModel("glm", "GLM", "glm-4.6v-flash", "GLM-4.6V-Flash", textModalities(), "GLM Flash model for image understanding.", 0, "", textFeatures("vision input"), usdWithCache(0, 0, 0), "confirmed", sourceGLM),
+	catalogModel("glm", "GLM", "glm-4.6v-flashx", "GLM-4.6V-FlashX", textModalities(), "GLM FlashX model for image understanding.", 0, "", textFeatures("vision input", "prompt caching"), usdWithCache(0.04, 0.4, 0.004), "confirmed", sourceGLM),
 	catalogModel("glm", "GLM", "glm-4.7", "GLM-4.7", textModalities(), "GLM model for general reasoning, chat, and coding workloads.", 200000, contextSourceGLM47, textFeatures("tool use"), usd(0.441, 2.06), "confirmed", sourceGLM),
 	catalogModel("glm", "GLM", "glm-5", "GLM-5", textModalities(), "GLM model for higher-capability reasoning and production chat.", 200000, contextSourceGLM5, textFeatures("tool use"), usd(0.882, 3.24), "confirmed", sourceGLM),
 	catalogModel("glm", "GLM", "glm-5.1", "GLM-5.1", textModalities(), "GLM model for advanced reasoning and coding workflows.", 200000, contextSourceGLM51, textFeatures("tool use"), usd(1.18, 4.12), "confirmed", sourceGLM),
@@ -303,11 +317,15 @@ var publicModelCatalogModels = []PublicModelCatalogModel{
 	catalogModel("deepseek", "DeepSeek", "DeepSeek-V4-Pro", "DeepSeek V4 Pro", textModalities(), "DeepSeek V4 Pro for high-capability reasoning, coding, and long-context agent work.", 1000000, contextSourceDeepSeek, textFeatures("thinking", "tool use", "context caching"), usdWithCache(0.435, 0.87, 0.003625), "confirmed", sourceDeepSeek),
 	catalogModel("deepseek", "DeepSeek", "DeepSeek-V4-Flash", "DeepSeek V4 Flash", textModalities(), "DeepSeek V4 Flash for efficient long-context reasoning and production chat.", 1000000, contextSourceDeepSeek, textFeatures("thinking", "tool use", "context caching"), usdWithCache(0.14, 0.28, 0.0028), "confirmed", sourceDeepSeek),
 	catalogModel("deepseek", "DeepSeek", "deepseek-v3.2", "DeepSeek V3.2", textModalities(), "DeepSeek V3.2 model retained from the reference catalog for compatibility.", 0, "", textFeatures("thinking", "tool use", "context caching"), usdWithCache(0.14, 0.28, 0.0028), "confirmed", sourceDeepSeek),
+	catalogModel("minimax", "MiniMax", "MiniMax-M4", "MiniMax M4", textModalities(), "MiniMax model for chat, coding and image understanding.", 0, "", textFeatures("vision input", "prompt caching"), usdWithCache(0.8, 3.1, 0.05), "confirmed", sourceMiniMax),
 	catalogModel("minimax", "MiniMax", "MiniMax-M3", "MiniMax M3", textModalities(), "MiniMax text model for general chat, coding, and agent workflows.", 1000000, contextSourceMiniMax, textFeatures("tool use", "prompt caching"), usdWithCache(0.62, 2.47, 0.124), "confirmed", sourceMiniMax),
 	catalogModel("minimax", "MiniMax", "MiniMax-M2.5", "MiniMax M2.5", textModalities(), "MiniMax text model for efficient production chat and coding tasks.", 204800, contextSourceMiniMax, textFeatures("tool use", "prompt caching"), usdWithCache(0.309, 1.24, 0.031), "confirmed", sourceMiniMax),
 	catalogModel("minimax", "MiniMax", "MiniMax-M2.7", "MiniMax M2.7", textModalities(), "MiniMax text model for balanced reasoning and throughput.", 204800, contextSourceMiniMax, textFeatures("tool use", "prompt caching"), usdWithCache(0.309, 1.24, 0.061), "confirmed", sourceMiniMax),
+	catalogModel("kimi", "Kimi", "kimi-k3.1-pro", "Kimi K3.1 Pro", textModalities(), "Kimi Pro model for coding and reasoning.", 0, "", textFeatures("prompt caching"), withPriceLines(usdWithCache(2, 10, 0.2), priceLine("5m cache write", 2, "1M tokens"), priceLine("1h cache write", 4, "1M tokens")), "confirmed", sourceKimi),
+	catalogModel("kimi", "Kimi", "kimi-k3", "Kimi K3", textModalities(), "Kimi model for chat, reasoning and coding.", 0, "", textFeatures("prompt caching"), withPriceLines(usdWithCache(3, 15, 0.3), priceLine("5m cache write", 3, "1M tokens"), priceLine("1h cache write", 6, "1M tokens")), "confirmed", sourceKimi),
+	catalogModel("kimi", "Kimi", "kimi-k2.7-code", "Kimi K2.7 Code", textModalities(), "Kimi model for coding tasks.", 0, "", textFeatures("prompt caching"), usdWithCache(0.95, 4, 0.19), "confirmed", sourceKimi),
 	catalogModel("kimi", "Kimi", "Kimi-k2.5", "Kimi K2.5", textModalities(), "Kimi model for long-context chat, reasoning, and coding workflows.", 262144, contextSourceKimi, textFeatures("long context"), usd(0.062, 1.85), "confirmed", sourceKimi),
-	catalogModel("kimi", "Kimi", "Kimi-k2.6", "Kimi K2.6", textModalities(), "Kimi model for upgraded long-context reasoning and agent work.", 262144, contextSourceKimi, textFeatures("long context"), usd(0.097, 2.38), "confirmed", sourceKimi),
+	catalogModel("kimi", "Kimi", "Kimi-k2.6", "Kimi K2.6", textModalities(), "Kimi model for upgraded long-context reasoning and agent work.", 262144, contextSourceKimi, textFeatures("long context", "prompt caching"), usdWithCache(0.95, 4, 0.16), "confirmed", sourceKimi),
 }
 
 func publicModelCatalogModelsSnapshot() []PublicModelCatalogModel {

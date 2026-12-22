@@ -664,10 +664,10 @@ func StripEmptyTextBlocks(body []byte) []byte {
 	return out
 }
 
-// isClaude55SignedThinkingModel identifies models (including Fable/Mythos 5.2) whose default thinking mode
+// isClaude55SignedThinkingModel identifies models (including Claude 5.6 and Fable/Mythos 5.2) whose default thinking mode
 // requires signed history to survive protocol conversion and request filtering.
 func isClaude55SignedThinkingModel(model string) bool {
-	return claude.IsOpus55(model) || claude.IsSonnet55(model) || claude.IsHaiku55(model) || claude.IsFable52(model) || claude.IsMythos52(model)
+	return claude.PreservesThinkingSignatures(model)
 }
 
 // The compatibility bridge bypasses Claude 5.5 validation only for direct
@@ -684,6 +684,13 @@ func validateClaude55BridgeRequest(body []byte, account *Account, model string) 
 func validateClaude55Request(body []byte, model string) error {
 	if !isClaude55SignedThinkingModel(model) {
 		return nil
+	}
+	if claude.Claude56ModelID(model) != "" {
+		for _, field := range []string{"temperature", "top_p", "top_k", "thinking.budget_tokens"} {
+			if res := gjson.GetBytes(body, field); res.Exists() && res.Type != gjson.Null {
+				return fmt.Errorf("%s does not support %s; omit it", model, field)
+			}
+		}
 	}
 	isSonnet55 := claude.IsSonnet55(model)
 	isHaiku55 := claude.IsHaiku55(model)

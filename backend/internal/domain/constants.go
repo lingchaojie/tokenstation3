@@ -242,6 +242,7 @@ var DefaultBedrockModelMapping = map[string]string{
 	"claude-fable-5-2":  "anthropic.claude-fable-5-2",
 	"claude-mythos-5-2": "anthropic.claude-mythos-5-2",
 	// Claude Opus
+	"claude-opus-5-6":          "global.anthropic.claude-opus-5-6",
 	"claude-opus-5":            "us.anthropic.claude-opus-5-v1",
 	"claude-opus-4-8":          "us.anthropic.claude-opus-4-8-v1",
 	"claude-opus-4-7":          "us.anthropic.claude-opus-4-7-v1",
@@ -252,6 +253,9 @@ var DefaultBedrockModelMapping = map[string]string{
 	"claude-opus-4-1":          "us.anthropic.claude-opus-4-1-20250805-v1:0",
 	"claude-opus-4-20250514":   "us.anthropic.claude-opus-4-20250514-v1:0",
 	// Claude Sonnet
+	// Sonnet 5.6 defaults to Bedrock's Global inference profile so every AWS region
+	// works out of the box (regional profiles are US/IN/GovCloud-only).
+	"claude-sonnet-5-6": "global.anthropic.claude-sonnet-5-6",
 	// Sonnet 5.5 is available on bedrock-runtime through Global inference only.
 	"claude-sonnet-5-5":          "global.anthropic.claude-sonnet-5-5",
 	"claude-sonnet-5":            "us.anthropic.claude-sonnet-5-v1",
