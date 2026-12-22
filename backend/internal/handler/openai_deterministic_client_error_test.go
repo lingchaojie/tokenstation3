@@ -176,3 +176,15 @@ func TestSetOpsSelectedAccount_ClearsRequestScopedErrorMark(t *testing.T) {
 	require.False(t, service.IsOpsRequestScopedError(c))
 	require.True(t, shouldReportOpenAIHTTPAccountFailure(c, errors.New("upstream error: 502")))
 }
+
+func TestOpenAIHTTPAccountReportWithCapturedResult(t *testing.T) {
+	for _, result := range []*service.OpenAIForwardResult{{UpstreamFailed: true}, {CaptureTerminalError: true}} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		require.True(t, shouldReportOpenAIHTTPResult(c, result, errors.New("provider failure")))
+		require.True(t, shouldReportOpenAIHTTPResult(c, result, nil))
+		service.MarkOpsRequestScopedError(c, "invalid_request_error")
+		require.False(t, shouldReportOpenAIHTTPResult(c, result, errors.New("bad prompt")))
+		require.False(t, shouldReportOpenAIHTTPResult(c, result, nil))
+		require.True(t, shouldReportOpenAIHTTPResult(c, &service.OpenAIForwardResult{}, nil))
+	}
+}

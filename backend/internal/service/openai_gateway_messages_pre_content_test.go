@@ -245,7 +245,7 @@ func TestForwardAsAnthropic_InterruptedAfterContent(t *testing.T) {
 			cfg.Gateway.StreamKeepaliveInterval = tc.keepalive
 			rec, _, err := forwardPreContent(t, cfg, nil, &errTailReader{data: []byte(partial + tc.tail), err: tc.readErr})
 			if tc.readErr == io.EOF {
-				require.ErrorContains(t, err, "missing terminal event")
+				require.ErrorIs(t, err, ErrOpenAIUpstreamStreamTruncated)
 			} else {
 				require.ErrorIs(t, err, tc.readErr)
 			}

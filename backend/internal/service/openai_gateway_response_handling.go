@@ -416,7 +416,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		if codexFailureTerminal && sawBareError && !sawResponseFailed && bareErrorAccountSideEffectsPending {
 			s.handleOpenAIStreamTerminalAccountSideEffects(c, account, bareErrorPayload, failedMessage, resp.Header, mappedModel)
 			bareErrorAccountSideEffectsPending = false
-			if !afterOutputFailureRecorded {
+			if clientOutputStarted && !afterOutputFailureRecorded {
 				// The bare error is the only failure signal when the upstream ends
 				// the stream without an authoritative response.failed. Record the
 				// original payload so the post-output failure stays queryable.
@@ -642,7 +642,11 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				}
 			case "response.failed", "response.incomplete", "response.cancelled", "response.canceled":
 				sawTerminalEvent = true
-				sawFailedEvent = true
+				if terminalFailed {
+					sawFailedEvent = true
+				} else {
+					sawSuccessfulTerminalEvent = true
+				}
 			}
 			cyberHit := false
 			if terminalFailed || eventType == "error" {
@@ -714,6 +718,14 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 						streamEarlyErr = s.newOpenAIStreamFailoverErrorWithModel(c, account, false, upstreamRequestID, dataBytes, failedMessage, mappedModel, resp.Header)
 						return
 					}
+					if !cyberHit {
+						if codexFailureTerminal && eventType == "error" {
+							bareErrorAccountSideEffectsPending = true
+						} else {
+							s.handleOpenAIStreamTerminalAccountSideEffects(c, account, dataBytes, failedMessage, resp.Header, mappedModel)
+							bareErrorAccountSideEffectsPending = false
+						}
+					}
 					if !cyberHit && !sawBareError {
 						if status, errType, errMsg, matched := applyOpenAIStreamFailedErrorPassthroughRule(c, account.Platform, dataBytes, failedMessage); matched {
 							sawFailedEvent = true
@@ -726,6 +738,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 						}
 					}
 				}
+				failedRequestScoped = isOpenAIStreamDeterministicClientError(dataBytes, failedMessage)
 				if codexFailureTerminal && eventType != "response.failed" {
 					dataBytes = []byte(`{"type":"response.failed","response":{"status":"failed","error":{"code":"upstream_error","message":` + strconv.Quote(failedMessage) + `}}}`)
 					data = string(dataBytes)
@@ -734,7 +747,6 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				}
 				forceFlushFailedEvent = true
 				sawFailedEvent = true
-				failedRequestScoped = isOpenAIStreamDeterministicClientError(dataBytes, failedMessage)
 				terminalFailurePending = !codexFailureTerminal || eventType == "response.failed"
 			}
 			if normalizedData, normalized := normalizeCompletedImageGenerationStatus(dataBytes); normalized {

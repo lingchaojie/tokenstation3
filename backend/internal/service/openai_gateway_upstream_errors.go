@@ -867,6 +867,7 @@ func (s *OpenAIGatewayService) handleErrorResponse(
 	// upstream status and diagnostic fields instead of converting it to a 502
 	// that downstream gateways may retry against another account.
 	if isOpenAIDeterministicClientError(resp.StatusCode) {
+		MarkOpsRequestScopedError(c, openAIUpstreamClientErrorFallbackType)
 		writeOpenAIUpstreamClientError(c, resp.StatusCode, body, upstreamMsg)
 		if upstreamMsg == "" {
 			return nil, fmt.Errorf("upstream error: %d", resp.StatusCode)
@@ -1092,6 +1093,7 @@ func (s *OpenAIGatewayService) handleCompatErrorResponse(
 	switch {
 	case resp.StatusCode == 400:
 		errType = "invalid_request_error"
+		MarkOpsRequestScopedError(c, errType)
 	case resp.StatusCode == 404:
 		errType = "not_found_error"
 	case resp.StatusCode == 429:

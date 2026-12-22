@@ -332,7 +332,9 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 		}
 		if err != nil {
 			if result != nil && result.UpstreamFailed {
-				h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, reqModel, false, result), false, result.FirstTokenMs, err)
+				if shouldReportOpenAIHTTPResult(c, result, err) {
+					h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, reqModel, false, result), false, result.FirstTokenMs, err)
+				}
 				h.submitCapture(c, result, account, body, resolveOpenAIUpstreamEndpoint(c, account, result))
 				upstreamErrorAlreadyCommunicated := openAIForwardErrorAlreadyCommunicated(c, writerSizeBeforeForward, err)
 				wroteFallback := false
@@ -351,6 +353,9 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 				return
 			}
 			if result != nil && (result.ImageCount > 0 || (result.CaptureTerminalError && !result.UpstreamFailed)) {
+				if !result.ClientDisconnect && c.Request.Context().Err() == nil {
+					h.ensureOpenAIStreamReadErrorResponse(c, err, streamStarted)
+				}
 				reqLog.Warn("openai_chat_completions.forward_partial_error_with_image_result",
 					zap.Int64("account_id", account.ID),
 					zap.Int("image_count", result.ImageCount),
@@ -445,7 +450,9 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			}
 		}
 		if result != nil {
-			h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, reqModel, false, result), openAIForwardSucceededForScheduling(result), result.FirstTokenMs)
+			if shouldReportOpenAIHTTPResult(c, result, err) {
+				h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, reqModel, false, result), openAIForwardSucceededForScheduling(result), result.FirstTokenMs)
+			}
 		} else {
 			h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, reqModel, false, result), true, nil)
 		}

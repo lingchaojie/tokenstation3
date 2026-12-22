@@ -5,6 +5,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -223,6 +224,39 @@ func TestOpenAIStreamFailedTempUnschedRule_StreamReaders(t *testing.T) {
 		},
 	}
 	for name, run := range readers {
+		for _, tc := range []struct {
+			name, body      string
+			scoped, success bool
+			cooldowns       int
+		}{
+			{"explicit_rule", `data: {"type":"response.failed","response":{"status":"failed","error":{"status_code":403,"type":"permission_error","message":"region not supported"}}}` + "\n\n", false, false, 1},
+			{"bare_bad_request", `data: {"type":"error","error":{"type":"invalid_request_error","code":"invalid_prompt","message":"Bad request data"}}` + "\n\n", true, false, 0},
+			{"nested_bad_request", `data: {"type":"response.completed","response":{"status":"failed","error":{"type":"invalid_request_error","code":"invalid_prompt","message":"Bad request data"}}}` + "\n\n", true, false, 0},
+			{"length", newCodexMaxOutputTokensIncompleteSSE("gpt-5.4", 32), false, true, 0},
+			{"length_before_text", `data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"output_tokens":16}}}` + "\n\n", false, true, 0},
+		} {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				svc, repo := newStreamFailedTempUnschedService()
+				account := streamFailedTempUnschedAccount(PlatformOpenAI, streamFailedTempUnschedRule(http.StatusForbidden, "region not supported", TempUnschedScopeAccount))
+				account.Type = AccountTypeOAuth
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+				resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(tc.body))}
+				err := run(svc, c, resp, account)
+				if tc.success {
+					require.NoError(t, err)
+					require.Contains(t, rec.Body.String(), "response.incomplete")
+					require.NotContains(t, rec.Body.String(), "response.failed")
+				} else {
+					require.Error(t, err)
+					var failure *UpstreamFailoverError
+					require.False(t, errors.As(err, &failure))
+				}
+				require.Equal(t, tc.scoped, IsOpsRequestScopedError(c))
+				require.Equal(t, tc.cooldowns, repo.tempCalls)
+			})
+		}
 		t.Run(name, func(t *testing.T) {
 			svc, repo := newStreamFailedTempUnschedService()
 			account := streamFailedTempUnschedAccount(PlatformOpenAI,

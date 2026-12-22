@@ -475,3 +475,69 @@ func TestForwardAsAnthropic_CodexOAuthPreservesMaxOutputTokensAndRetriesRejectio
 		require.Equal(t, "ok", gjson.GetBytes(rec.Body.Bytes(), "content.0.text").String())
 	})
 }
+
+func TestCodexMaxOutputTokensStreamingStopsNormally(t *testing.T) {
+	for _, path := range []string{"/v1/messages", "/v1/chat/completions"} {
+		t.Run(path, func(t *testing.T) {
+			body := []byte(`{"model":"gpt-5.6-sol","stream":true,"max_tokens":32,"messages":[{"role":"user","content":"hello"}]}`)
+			upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(newCodexMaxOutputTokensIncompleteSSE("gpt-5.6-sol", 32)))}}
+			svc := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream}
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
+			c.Request.Header.Set("Content-Type", "application/json")
+			var res *OpenAIForwardResult
+			var err error
+			var want string
+			if path == "/v1/messages" {
+				res, err = svc.ForwardAsAnthropic(context.Background(), c, newCodexMaxOutputTokensTestOAuthAccount(), body, "", "")
+				want = `"stop_reason":"max_tokens"`
+			} else {
+				res, err = svc.ForwardAsChatCompletions(context.Background(), c, newCodexMaxOutputTokensTestOAuthAccount(), body, "", "")
+				want = `"finish_reason":"length"`
+			}
+			require.NoError(t, err)
+			require.NotNil(t, res)
+			require.EqualValues(t, 32, res.Usage.OutputTokens)
+			require.Len(t, upstream.bodies, 1)
+			require.Contains(t, rec.Body.String(), want)
+			require.NotContains(t, rec.Body.String(), `"error":`)
+		})
+	}
+}
+
+type cancelOnRejectedFieldRead struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (r cancelOnRejectedFieldRead) Read(p []byte) (int, error) {
+	r.cancel()
+	return r.ReadCloser.Read(p)
+}
+
+func TestCodexMaxOutputTokensNoRetryAfterCancellation(t *testing.T) {
+	for _, path := range []string{"/v1/messages", "/v1/chat/completions"} {
+		t.Run(path, func(t *testing.T) {
+			requestCtx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			resp := newOpenAIRejectedFieldTestResponse(http.StatusBadRequest, `{"error":{"code":"unsupported_parameter","message":"Unsupported parameter: max_output_tokens","param":"max_output_tokens","type":"invalid_request_error"}}`)
+			resp.Body = cancelOnRejectedFieldRead{resp.Body, cancel}
+			upstream := &httpUpstreamRecorder{resp: resp}
+			svc := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream}
+			body := []byte(`{"model":"gpt-5.6-sol","stream":false,"max_tokens":32,"messages":[{"role":"user","content":"hello"}]}`)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body)).WithContext(requestCtx)
+			c.Request.Header.Set("Content-Type", "application/json")
+			var err error
+			if path == "/v1/messages" {
+				_, err = svc.ForwardAsAnthropic(context.Background(), c, newCodexMaxOutputTokensTestOAuthAccount(), body, "", "")
+			} else {
+				_, err = svc.ForwardAsChatCompletions(context.Background(), c, newCodexMaxOutputTokensTestOAuthAccount(), body, "", "")
+			}
+			require.Error(t, err)
+			require.Len(t, upstream.bodies, 1)
+			require.True(t, IsOpsRequestScopedError(c))
+		})
+	}
+}

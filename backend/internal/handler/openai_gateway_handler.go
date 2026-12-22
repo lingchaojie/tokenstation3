@@ -82,11 +82,21 @@ func shouldReportOpenAIWSProxyAccountFailure(err error) bool {
 // errors and account-neutral rejections so malformed or policy-blocked requests
 // do not inflate healthy accounts' scheduler error rates.
 func shouldReportOpenAIHTTPAccountFailure(c *gin.Context, err error) bool {
-	if err == nil || service.IsOpsRequestScopedError(c) || service.HasOpsClientBusinessLimited(c) || service.IsReasoningEffortPolicyDenied(err) {
-		return false
+	return err != nil && !openAIHTTPAccountNeutral(c, err)
+}
+
+// A captured error can carry a non-nil result even after the handler has
+// consumed its Go error. Only provider failures affect account health.
+func shouldReportOpenAIHTTPResult(c *gin.Context, result *service.OpenAIForwardResult, err error) bool {
+	return result.SucceededForScheduling() || !openAIHTTPAccountNeutral(c, err)
+}
+
+func openAIHTTPAccountNeutral(c *gin.Context, err error) bool {
+	if service.IsOpsRequestScopedError(c) || service.HasOpsClientBusinessLimited(c) || service.IsReasoningEffortPolicyDenied(err) {
+		return true
 	}
 	var blocked *service.OpenAIFastBlockedError
-	return !errors.As(err, &blocked)
+	return errors.As(err, &blocked)
 }
 
 // openAIWSIngressEndedByClient reports whether a finished ingress WebSocket turn
@@ -1093,7 +1103,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			if account.Type == service.AccountTypeOAuth && !account.IsShadow() {
 				h.gatewayService.UpdateCodexUsageSnapshotFromHeaders(c.Request.Context(), account.ID, result.ResponseHeaders)
 			}
-			if !service.IsOpenAISSEReaderPanic(err) {
+			if !service.IsOpenAISSEReaderPanic(err) && shouldReportOpenAIHTTPResult(c, result, err) {
 				h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, forwardModel, requireCompact, result), openAIForwardSucceededForScheduling(result), result.FirstTokenMs)
 			}
 		} else {
@@ -1780,7 +1790,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 		}
 		if result == nil {
 			h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, currentRoutingModel, false, result), true, nil)
-		} else if result.WebSearchCalls == 0 {
+		} else if result.WebSearchCalls == 0 && shouldReportOpenAIHTTPResult(c, result, err) {
 			h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, currentRoutingModel, false, result), openAIForwardSucceededForScheduling(result), result.FirstTokenMs)
 		}
 

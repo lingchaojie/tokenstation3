@@ -434,7 +434,7 @@ requestAttempt:
 		if retryBody, reason, changed, retryErr := normalizeOpenAIResponsesRejectedFieldRetryBody(resp.StatusCode, body, probeBody); retryErr != nil {
 			stopCompactKeepalive()
 			return nil, fmt.Errorf("normalize passthrough rejected Responses field retry body: %w", retryErr)
-		} else if changed && rejectedFieldRetryState.Allow(retryBody) {
+		} else if changed && canRetryOpenAIRejectedField(ctx, c, responseComplete) && rejectedFieldRetryState.Allow(retryBody) {
 			body = retryBody
 			logger.LegacyPrintf("service.openai_gateway", "[OpenAI] Retrying passthrough request after %s (account: %s)", reason, account.Name)
 			continue
@@ -2574,7 +2574,7 @@ func (s *OpenAIGatewayService) handleStreamingResponsePassthrough(
 		if bareErrorAccountSideEffectsPending {
 			s.handleOpenAIStreamTerminalAccountSideEffects(c, account, bareErrorPayload, failedMessage, resp.Header, mappedModel)
 			bareErrorAccountSideEffectsPending = false
-			if !afterOutputFailureRecorded {
+			if clientOutputStarted && !afterOutputFailureRecorded {
 				s.recordOpenAIStreamUpstreamError(c, account, true, upstreamRequestID, openAIStreamFailedAfterOutputKind, bareErrorPayload, failedMessage)
 				afterOutputFailureRecorded = true
 			}
@@ -2683,6 +2683,7 @@ scanLoop:
 				// error. Preserve its usage and make the successful terminal visible.
 				sawBareError = false
 				sawFailedEvent = false
+				failedRequestScoped = false
 				suppressCurrentEvent = false
 				bareErrorPayload = nil
 				bareErrorAccountSideEffectsPending = false
@@ -2708,7 +2709,7 @@ scanLoop:
 			}
 			cyberHit := false
 			terminalFailed, terminalFailureStatus := openAIResponsesTerminalFailureStatus(dataBytes, eventType)
-			if (eventType == "response.completed" || eventType == "response.done") && !terminalFailed {
+			if (eventType == "response.completed" || eventType == "response.done" || eventType == "response.incomplete") && !terminalFailed {
 				validProviderTerminalObserved = true
 			}
 			if terminalFailed || eventType == "error" {
@@ -2759,13 +2760,13 @@ scanLoop:
 							s.newOpenAIStreamFailoverErrorWithModel(c, account, true, upstreamRequestID, dataBytes, failedMessage, mappedModel, resp.Header)
 					}
 				}
-				if outputStarted && !cyberHit {
+				if !cyberHit {
 					if codexFailureTerminal && eventType == "error" {
 						bareErrorAccountSideEffectsPending = true
 					} else {
 						s.handleOpenAIStreamTerminalAccountSideEffects(c, account, dataBytes, failedMessage, resp.Header, mappedModel)
 						bareErrorAccountSideEffectsPending = false
-						if !afterOutputFailureRecorded {
+						if outputStarted && !afterOutputFailureRecorded {
 							s.recordOpenAIStreamUpstreamError(c, account, true, upstreamRequestID, openAIStreamFailedAfterOutputKind, dataBytes, failedMessage)
 							afterOutputFailureRecorded = true
 						}
@@ -2779,6 +2780,7 @@ scanLoop:
 					}
 				}
 				forceFlushFailedEvent = true
+				failedRequestScoped = isOpenAIStreamDeterministicClientError(dataBytes, failedMessage)
 				if eventType != "response.failed" && eventType != "error" {
 					dataBytes = []byte(`{"type":"response.failed","response":{"status":"failed","error":{"code":"upstream_error","message":` + strconv.Quote(failedMessage) + `}}}`)
 					trimmedData = string(dataBytes)
@@ -2786,7 +2788,6 @@ scanLoop:
 					line = "data: " + trimmedData
 					pendingEventLine = "event: response.failed"
 				}
-				failedRequestScoped = isOpenAIStreamDeterministicClientError(dataBytes, failedMessage)
 				sawFailedEvent = true
 			}
 			if responseID == "" {

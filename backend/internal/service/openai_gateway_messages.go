@@ -497,7 +497,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 			if retryErr != nil {
 				return nil, fmt.Errorf("normalize messages rejected Responses field retry body: %w", retryErr)
 			}
-			if !changed || !rejectedFieldRetryState.Allow(retryBody) {
+			if !changed || !canRetryOpenAIRejectedField(ctx, c, responseComplete) || !rejectedFieldRetryState.Allow(retryBody) {
 				resp.Body = replayOpenAIUpstreamErrorBody(respBody, responseComplete)
 				break
 			}
@@ -719,7 +719,7 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 	observer.ObserveServiceTier(finalResponse.ServiceTier, true)
 
 	responseStatus := strings.ToLower(strings.TrimSpace(finalResponse.Status))
-	if openAIResponsesStatusIsExplicitlyIncomplete(responseStatus) && responseStatus != "failed" {
+	if openAIResponsesStatusIsExplicitlyIncomplete(responseStatus) && responseStatus != "failed" && !openAICompatOutputLimitReached(finalResponse) {
 		payload, _ := json.Marshal(gin.H{"type": "response." + responseStatus, "response": finalResponse})
 		message := openAICompatFailedResponseMessage(finalResponse)
 		return nil, s.newOpenAIStreamFailoverErrorFromResponse(c, account, false, requestID, payload, message, resp)
@@ -830,6 +830,13 @@ func openAICompatResponsesFailureStatus(status string) bool {
 	}
 }
 
+// An explicit generation limit is a normal length stop in Chat and Messages.
+// Other incomplete responses and provider errors retain the failure policy.
+func openAICompatOutputLimitReached(response *apicompat.ResponsesResponse) bool {
+	return response != nil && response.Status == "incomplete" && response.Error == nil &&
+		response.IncompleteDetails != nil && response.IncompleteDetails.Reason == "max_output_tokens"
+}
+
 func openAIResponsesStatusIsExplicitlyIncomplete(status string) bool {
 	status = strings.ToLower(strings.TrimSpace(status))
 	return status != "" && status != "completed"
@@ -841,6 +848,11 @@ func openAIResponsesStatusIsExplicitlyIncomplete(status string) bool {
 // itself ended as failed, incomplete, or cancelled.
 func openAIResponsesTerminalFailureStatus(payload []byte, eventType string) (bool, string) {
 	eventStatus := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(eventType)), "response.")
+	if eventStatus == "incomplete" && gjson.GetBytes(payload, "response.status").String() == "incomplete" &&
+		gjson.GetBytes(payload, "response.incomplete_details.reason").String() == "max_output_tokens" &&
+		gjson.GetBytes(payload, "response.error").Type == gjson.Null && gjson.GetBytes(payload, "error").Type == gjson.Null {
+		return false, eventStatus
+	}
 	if openAICompatResponsesFailureStatus(eventStatus) {
 		return true, eventStatus
 	}

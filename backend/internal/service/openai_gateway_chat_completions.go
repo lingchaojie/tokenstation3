@@ -463,7 +463,7 @@ func (s *OpenAIGatewayService) forwardAsChatCompletions(
 				_ = attemptResp.Body.Close()
 				return nil, fmt.Errorf("normalize chat completions rejected Responses field retry body: %w", retryErr)
 			}
-			if changed && rejectedFieldRetryState.Allow(retryBody) {
+			if changed && canRetryOpenAIRejectedField(ctx, c, complete) && rejectedFieldRetryState.Allow(retryBody) {
 				attemptCancel()
 				_ = attemptResp.Body.Close()
 				responsesBody = retryBody
@@ -860,7 +860,7 @@ func (s *OpenAIGatewayService) handleChatBufferedStreamingResponse(
 	observer.Observe(finalResponse.Model, true)
 	observer.ObserveServiceTier(finalResponse.ServiceTier, true)
 	responseStatus := strings.ToLower(strings.TrimSpace(finalResponse.Status))
-	if openAIResponsesStatusIsExplicitlyIncomplete(responseStatus) && responseStatus != "failed" {
+	if openAIResponsesStatusIsExplicitlyIncomplete(responseStatus) && responseStatus != "failed" && !openAICompatOutputLimitReached(finalResponse) {
 		payload, _ := json.Marshal(gin.H{"type": "response." + responseStatus, "response": finalResponse})
 		return nil, s.newOpenAIStreamFailoverErrorFromResponse(c, account, false, requestID, payload, openAICompatFailedResponseMessage(finalResponse), resp)
 	}

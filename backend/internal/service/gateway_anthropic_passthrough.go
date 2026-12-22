@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -438,23 +439,27 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 		s.rateLimitService.UpdateSessionWindow(ctx, account, resp.Header)
 	}
 
-	writeAnthropicPassthroughResponseHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
+	// Leave failed attempts' headers out of the next account's response.
+	writeStreamHeaders := sync.OnceFunc(func() {
+		writeAnthropicPassthroughResponseHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
 
-	contentType := strings.TrimSpace(resp.Header.Get("Content-Type"))
-	if contentType == "" {
-		contentType = "text/event-stream"
-	}
-	c.Header("Content-Type", contentType)
-	if c.Writer.Header().Get("Cache-Control") == "" {
-		c.Header("Cache-Control", "no-cache")
-	}
-	if c.Writer.Header().Get("Connection") == "" {
-		c.Header("Connection", "keep-alive")
-	}
-	c.Header("X-Accel-Buffering", "no")
-	if v := resp.Header.Get("x-request-id"); v != "" {
-		c.Header("x-request-id", v)
-	}
+		contentType := strings.TrimSpace(resp.Header.Get("Content-Type"))
+		if contentType == "" {
+			contentType = "text/event-stream"
+		}
+		c.Header("Content-Type", contentType)
+		if c.Writer.Header().Get("Cache-Control") == "" {
+			c.Header("Cache-Control", "no-cache")
+		}
+		if c.Writer.Header().Get("Connection") == "" {
+			c.Header("Connection", "keep-alive")
+		}
+		c.Header("X-Accel-Buffering", "no")
+		if v := resp.Header.Get("x-request-id"); v != "" {
+			c.Header("x-request-id", v)
+		}
+
+	})
 
 	w := c.Writer
 	flusher, ok := w.(http.Flusher)
@@ -620,6 +625,7 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 		if clientDisconnected {
 			return
 		}
+		writeStreamHeaders()
 		if _, err := commitStageDelivery(stagedOutput, w, "first-output"); err != nil {
 			clientDisconnected = true
 			logger.LegacyPrintf("service.gateway", "[Anthropic passthrough] Client disconnected while committing staged output, continue draining upstream for usage: account=%d error=%v", account.ID, err)
@@ -681,6 +687,7 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 			if clientDisconnected {
 				return errors.Join(eventErr, eventStage.Close())
 			}
+			writeStreamHeaders()
 			expected := eventStage.Buffered()
 			delivered, deliverErr := eventStage.CommitTo(w)
 			if delivered == expected {
@@ -702,6 +709,12 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 			}
 			observer.ObserveAnthropic([]byte(data))
 			s.parseSSEUsagePassthrough(data, usage)
+		}
+
+		// Ignore transport-only preludes until the first provider message.
+		if !providerPayloadObserved && !semanticOutput && !stageCommitted &&
+			((eventName == "" && data == "") || gjson.Get(data, "type").String() == "ping" || (eventName == "ping" && data == "")) {
+			return eventStage.Close()
 		}
 
 		eventHasSemanticOutput := anthropicSSEEventHasSemanticOutput(data)

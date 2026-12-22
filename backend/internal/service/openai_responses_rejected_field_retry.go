@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"net/http"
@@ -474,4 +475,10 @@ func removeOpenAIResponsesRejectedNamespaceAtIndex(body []byte, index int) ([]by
 		return nil, "", false, fmt.Errorf("delete rejected namespace at input[%d]: %w", index, err)
 	}
 	return retryBody, "indexed namespace parameter rejection", true, nil
+}
+
+// A detached upstream context may still be draining after the caller has left.
+// A new attempt requires both a complete rejection and a live client.
+func canRetryOpenAIRejectedField(ctx context.Context, c *gin.Context, complete bool) bool {
+	return complete && (ctx == nil || ctx.Err() == nil) && ginRequestContext(c).Err() == nil && !IsResponseCommitted(c)
 }
