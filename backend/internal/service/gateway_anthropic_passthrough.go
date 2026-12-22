@@ -716,7 +716,7 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 		// as buffered events. A busy but silent upstream must not wait forever.
 		if !semanticOutput && !stageCommitted {
 			if eventStage.Buffered() > openAIFirstOutputStageMaxBytes-preambleBytes {
-				return errors.Join(fmt.Errorf("Anthropic SSE preamble exceeded %d bytes", openAIFirstOutputStageMaxBytes), eventStage.Close())
+				return errors.Join(fmt.Errorf("anthropic SSE preamble exceeded %d bytes", openAIFirstOutputStageMaxBytes), eventStage.Close())
 			}
 			preambleBytes += eventStage.Buffered()
 		}
