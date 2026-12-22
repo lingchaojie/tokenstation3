@@ -522,8 +522,12 @@ scanLoop:
 				continue
 			}
 			flushToClient()
+			if terminal.Terminated() {
+				break scanLoop
+			}
 			if staged.committed || clientDisconnected || semanticOutput {
-				return result(), errors.New("OpenAI chat_completions stream data interval timeout")
+				recordOpenAIRawStreamTruncation(c, account, requestID, errProviderStreamIdleTimeout, "http_error")
+				return result(), newOpenAIUpstreamStreamReadError(errProviderStreamIdleTimeout)
 			}
 			return nil, newOpenAIIncompleteChatStreamFailover(resp, "OpenAI chat_completions stream timed out before semantic output")
 		}
