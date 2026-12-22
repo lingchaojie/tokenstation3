@@ -1267,6 +1267,10 @@ func (s *OpenAIGatewayService) handleErrorResponsePassthrough(
 			"Upstream request failed",
 		)
 	} else {
+		if account.Platform == PlatformOpenAI && !cyberHit && resp.StatusCode == http.StatusBadRequest &&
+			isOpenAIStreamDeterministicClientError(body, upstreamMsg) {
+			MarkOpsRequestScopedError(c, openAIUpstreamClientErrorFallbackType)
+		}
 		writeSanitizedOpenAIPassthroughError(c, resp.StatusCode, resp.Header)
 	}
 

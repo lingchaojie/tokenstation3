@@ -582,3 +582,33 @@ func TestOpenAIGatewayService_APIKeyPassthrough_CompactFailedRewritesCapacityShe
 		})
 	}
 }
+
+func TestOpenAIPassthroughRequestScoped400WithAndWithoutCapture(t *testing.T) {
+	for _, tc := range []struct {
+		name, platform string
+		typed, scoped  bool
+	}{
+		{"plain", PlatformOpenAI, false, true},
+		{"captured", PlatformOpenAI, true, true},
+		{"grok", PlatformGrok, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			if tc.typed {
+				transitionCaptureAttemptOwner(c, captureAttemptOwnerTyped)
+			}
+			svc := &OpenAIGatewayService{cfg: &config.Config{}}
+			account := &Account{ID: 134, Platform: tc.platform, Type: AccountTypeAPIKey}
+			resp := &http.Response{StatusCode: http.StatusBadRequest, Header: http.Header{}}
+			body := []byte(`{"error":{"type":"invalid_request_error","code":"invalid_prompt","message":"Invalid prompt provided"}}`)
+			result, err := svc.handleErrorResponsePassthrough(c.Request.Context(), resp, c, account, []byte(`{"model":"gpt-5.4"}`), body)
+			require.Error(t, err)
+			require.Equal(t, tc.typed, result != nil)
+			require.Equal(t, tc.scoped, IsOpsRequestScopedError(c))
+			require.Equal(t, http.StatusBadRequest, rec.Code)
+			require.NotContains(t, rec.Body.String(), "Invalid prompt provided")
+		})
+	}
+}
