@@ -557,6 +557,7 @@ func TestCodexMaxOutputTokensFiniteMessagesWithoutDeltas(t *testing.T) {
 			result, err := svc.ForwardAsAnthropic(context.Background(), c, newCodexMaxOutputTokensTestOAuthAccount(), body, "", "")
 			require.NoError(t, err)
 			require.NotNil(t, result)
+			require.True(t, result.CaptureResponseComplete)
 			require.EqualValues(t, 32, result.Usage.OutputTokens)
 			require.Contains(t, rec.Body.String(), `"stop_reason":"max_tokens"`)
 			require.Equal(t, 1, strings.Count(rec.Body.String(), "event: message_stop"))

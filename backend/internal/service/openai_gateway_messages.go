@@ -1253,7 +1253,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 		isBareErrorEvent := eventType == "error"
 		isTerminalEvent := isOpenAICompatResponsesTerminalEvent(eventType) || isBareErrorEvent
 		terminalFailed, _ := openAIResponsesTerminalFailureStatus([]byte(payload), eventType)
-		if (eventType == "response.completed" || eventType == "response.done") && !terminalFailed {
+		if (eventType == "response.completed" || eventType == "response.done" || eventType == "response.incomplete") && !terminalFailed {
 			captureResponseComplete = true
 		}
 		if isTerminalEvent {
