@@ -473,11 +473,13 @@ export const useAuthStore = defineStore('auth', () => {
 
       return userData
     } catch (error) {
-      // The HTTP interceptor reports a replaced session using a 401 as well.
+      // The interceptor can clear a genuinely expired session before rejecting.
+      const currentToken = localStorage.getItem(AUTH_TOKEN_KEY)
       if (
         (error as { status?: number } | null)?.status === 401 &&
         session === sessionVersion &&
         request === profileRequest &&
+        (!currentToken || savedToken === currentToken) &&
         !sessionChanged(error)
       ) {
         clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })

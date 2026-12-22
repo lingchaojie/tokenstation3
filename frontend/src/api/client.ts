@@ -38,10 +38,17 @@ const getUserTimezone = (): string => {
   }
 }
 
+// A stale profile response must not refresh or sign out a newer session.
+let profileSequence = 0
+const profileReads = new WeakMap<InternalAxiosRequestConfig, { sequence: number, token: string | null }>()
+
 apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
     // Attach token from localStorage
     const token = localStorage.getItem('auth_token')
+    if (config.url === '/auth/me') {
+      profileReads.set(config, { sequence: ++profileSequence, token })
+    }
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`
     }
@@ -172,6 +179,10 @@ apiClient.interceptors.response.use(
       // 401: Try to refresh the token if we have a refresh token
       // This handles TOKEN_EXPIRED, INVALID_TOKEN, TOKEN_REVOKED, etc.
       if (status === 401 && !originalRequest._retry) {
+        const profile = profileReads.get(originalRequest)
+        if (profile && (profile.sequence !== profileSequence || profile.token !== localStorage.getItem('auth_token'))) {
+          return Promise.reject({ status, code: 'AUTH_SESSION_CHANGED', message: 'Profile request superseded.' })
+        }
         const refreshToken = localStorage.getItem('refresh_token')
         const isAuthEndpoint =
           url.includes('/auth/login') || url.includes('/auth/register') || url.includes('/auth/refresh')

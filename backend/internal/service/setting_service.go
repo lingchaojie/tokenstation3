@@ -3041,13 +3041,7 @@ func (s *SettingService) refreshCachedSettings(settings *SystemSettings) {
 		s.cfg.SetForwardedClientIPSettings(settings.APIKeyACLTrustForwardedIP, settings.ForwardedClientIPHeaders)
 	}
 	s.openAICodexVersionSF.Forget(openAICodexClientVersionSFKey)
-	effectiveCodexVersion := NormalizeCodexClientVersion(settings.OpenAICodexClientVersion)
-	if effectiveCodexVersion == "" {
-		effectiveCodexVersion = NormalizeCodexClientVersion(settings.OpenAICodexClientVersionSynced)
-	}
-	if effectiveCodexVersion == "" {
-		effectiveCodexVersion = codexCLIVersion
-	}
+	effectiveCodexVersion := effectiveOpenAICodexVersion(settings.OpenAICodexClientVersion, settings.OpenAICodexClientVersionSynced)
 	s.openAICodexVersionCache.Store(&cachedOpenAICodexClientVersion{
 		version: effectiveCodexVersion, expiresAt: time.Now().Add(openAICodexClientVersionCacheTTL).UnixNano(),
 	})
@@ -6709,6 +6703,16 @@ func (s *SettingService) GetAccountSchedulingThresholds(ctx context.Context) map
 
 // GetAuthSourcePlatformQuotas 读取指定 auth source 的 platform quota 覆盖（仅返回有配置的平台，override 语义）。
 
+func effectiveOpenAICodexVersion(override, synced string) string {
+	if version := NormalizeCodexClientVersion(override); version != "" {
+		return version
+	}
+	if version := NormalizeCodexClientVersion(synced); version != "" && CompareVersions(version, codexCLIVersion) >= 0 {
+		return version
+	}
+	return codexCLIVersion
+}
+
 func (s *SettingService) GetOpenAICodexClientVersion(ctx context.Context) string {
 	fallback := codexCLIVersion
 	if s == nil || s.settingRepo == nil {
@@ -6743,16 +6747,7 @@ func (s *SettingService) GetOpenAICodexClientVersion(ctx context.Context) string
 			})
 			return fallback, nil
 		}
-		version := NormalizeCodexClientVersion(values[SettingKeyOpenAICodexClientVersion])
-		if version == "" {
-			version = NormalizeCodexClientVersion(values[SettingKeyOpenAICodexClientVersionSynced])
-			if version != "" && CompareVersions(version, fallback) < 0 {
-				version = fallback
-			}
-		}
-		if version == "" {
-			version = fallback
-		}
+		version := effectiveOpenAICodexVersion(values[SettingKeyOpenAICodexClientVersion], values[SettingKeyOpenAICodexClientVersionSynced])
 		s.openAICodexVersionCache.Store(&cachedOpenAICodexClientVersion{
 			version:   version,
 			expiresAt: time.Now().Add(openAICodexClientVersionCacheTTL).UnixNano(),

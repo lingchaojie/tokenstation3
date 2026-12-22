@@ -347,6 +347,35 @@ describe('API Client', () => {
   // --- 401 Token 刷新 ---
 
   describe('401 Token 刷新', () => {
+    it('迟到的个人资料 401 不会清除新会话或触发登录跳转', async () => {
+      localStorage.setItem('auth_token', 'old-session')
+      apiClient.defaults.adapter = async (config) => {
+        localStorage.setItem('auth_token', 'new-session')
+        localStorage.setItem('auth_user', '{"id":42}')
+        throw { config, response: { status: 401, data: { code: 'TOKEN_EXPIRED' } } }
+      }
+      await expect(apiClient.get('/auth/me')).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' })
+      expect(localStorage.getItem('auth_token')).toBe('new-session')
+      expect(localStorage.getItem('auth_user')).toBe('{"id":42}')
+      expect(sessionStorage.getItem('auth_expired')).toBeNull()
+    })
+
+    it('同一令牌下较早的资料请求 401 不覆盖新请求的成功结果', async () => {
+      localStorage.setItem('auth_token', 'active-session')
+      let first = true
+      apiClient.defaults.adapter = async (config) => {
+        if (first) {
+          first = false
+          await apiClient.get('/auth/me')
+          throw { config, response: { status: 401, data: {} } }
+        }
+        return { config, status: 200, statusText: 'OK', headers: {}, data: { id: 42 } }
+      }
+      await expect(apiClient.get('/auth/me')).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' })
+      expect(localStorage.getItem('auth_token')).toBe('active-session')
+      expect(sessionStorage.getItem('auth_expired')).toBeNull()
+    })
+
     it('无 refresh_token 时 401 清除 localStorage', async () => {
       localStorage.setItem('auth_token', 'expired-token')
       // 不设置 refresh_token

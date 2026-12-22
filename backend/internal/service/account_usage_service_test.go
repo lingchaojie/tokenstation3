@@ -142,7 +142,9 @@ func TestExtractOpenAICodexProbeUpdatesAccepts429WithCodexHeaders(t *testing.T) 
 }
 
 func TestAccountUsageService_PersistOpenAICodexProbeSnapshotOnlyUpdatesExtra(t *testing.T) {
-	t.Parallel()
+	notifier := &OpenAIQuotaAutoResetService{ctx: context.Background(), queue: make(chan int64, 1)}
+	setOpenAIAutoResetNotifier(notifier)
+	t.Cleanup(func() { clearOpenAIAutoResetNotifier(notifier) })
 
 	repo := &accountUsageCodexProbeRepo{
 		updateExtraCh: make(chan map[string]any, 1),
@@ -164,6 +166,8 @@ func TestAccountUsageService_PersistOpenAICodexProbeSnapshotOnlyUpdatesExtra(t *
 	}
 
 	select {
+	case id := <-notifier.queue:
+		t.Fatalf("usage read scheduled automatic redemption for account %d", id)
 	case got := <-repo.rateLimitCh:
 		t.Fatalf("不应将探测快照写入运行时限流状态: %v", got)
 	case <-time.After(200 * time.Millisecond):

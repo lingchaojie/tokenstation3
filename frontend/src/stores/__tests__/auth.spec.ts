@@ -431,7 +431,7 @@ describe('useAuthStore', () => {
       expect(JSON.parse(localStorage.getItem('auth_user')!)).toEqual(fakeAdminUser)
     })
 
-    it('拦截器报告其他标签页切换了登录时保留新会话', async () => {
+    it.each(['AUTH_SESSION_CHANGED', 'TOKEN_EXPIRED'])('其他标签页切换了登录后保留新会话 %s', async (code) => {
       const store = useAuthStore()
       mockLogin.mockResolvedValue(fakeAuthResponse)
       await store.login({ email: fakeUser.email, password: '123456' })
@@ -439,8 +439,8 @@ describe('useAuthStore', () => {
       const old = store.refreshUser()
       localStorage.setItem('auth_token', 'another-session')
       localStorage.setItem('auth_user', JSON.stringify(fakeAdminUser))
-      delayed.reject({ status: 401, code: 'AUTH_SESSION_CHANGED' })
-      await expect(old).rejects.toMatchObject({ code: 'AUTH_SESSION_CHANGED' })
+      delayed.reject({ status: 401, code })
+      await expect(old).rejects.toMatchObject({ code })
       expect(localStorage.getItem('auth_token')).toBe('another-session')
       expect(JSON.parse(localStorage.getItem('auth_user')!)).toEqual(fakeAdminUser)
     })
