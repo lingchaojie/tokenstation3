@@ -398,7 +398,11 @@ export const useAuthStore = defineStore('auth', () => {
       return userData
     } catch (error) {
       if (session === sessionVersion && !sessionChanged(error)) {
-        clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
+        // Another tab may have completed login while this OAuth profile read was pending.
+        clearAuth({
+          preservePendingAuthSession: pendingAuthSession.value !== null,
+          preserveStoredSession: localStorage.getItem(AUTH_TOKEN_KEY) !== newToken
+        })
       }
       throw error
     }
@@ -492,7 +496,7 @@ export const useAuthStore = defineStore('auth', () => {
    * Clear all authentication state
    * Internal helper function
    */
-  function clearAuth(options?: { preservePendingAuthSession?: boolean }): void {
+  function clearAuth(options?: { preservePendingAuthSession?: boolean; preserveStoredSession?: boolean }): void {
     sessionVersion++
     // Stop auto-refresh
     stopAutoRefresh()
@@ -503,6 +507,7 @@ export const useAuthStore = defineStore('auth', () => {
     refreshTokenValue.value = null
     tokenExpiresAt.value = null
     user.value = null
+    if (options?.preserveStoredSession) return
     localStorage.removeItem(AUTH_TOKEN_KEY)
     localStorage.removeItem(AUTH_USER_KEY)
     localStorage.removeItem(REFRESH_TOKEN_KEY)

@@ -541,3 +541,28 @@ func TestCodexMaxOutputTokensNoRetryAfterCancellation(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexMaxOutputTokensFiniteMessagesWithoutDeltas(t *testing.T) {
+	for _, output := range []string{"[]", `[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"terminal only"}]}]`} {
+		t.Run(output, func(t *testing.T) {
+			stream := `data: {"type":"response.created","response":{"id":"r1","model":"gpt-5.6-sol","status":"in_progress"}}` + "\n\n" +
+				`data: {"type":"response.incomplete","response":{"id":"r1","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":` + output + `,"usage":{"input_tokens":10,"output_tokens":32}}}` + "\n\n"
+			upstream := &httpUpstreamRecorder{resp: &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, ContentLength: int64(len(stream)), Body: io.NopCloser(strings.NewReader(stream))}}
+			svc := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream}
+			body := []byte(`{"model":"gpt-5.6-sol","stream":true,"max_tokens":32,"messages":[{"role":"user","content":"hello"}]}`)
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body))
+			c.Request.Header.Set("Content-Type", "application/json")
+			result, err := svc.ForwardAsAnthropic(context.Background(), c, newCodexMaxOutputTokensTestOAuthAccount(), body, "", "")
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.EqualValues(t, 32, result.Usage.OutputTokens)
+			require.Contains(t, rec.Body.String(), `"stop_reason":"max_tokens"`)
+			require.Equal(t, 1, strings.Count(rec.Body.String(), "event: message_stop"))
+			if output != "[]" {
+				require.Contains(t, rec.Body.String(), "terminal only")
+			}
+		})
+	}
+}

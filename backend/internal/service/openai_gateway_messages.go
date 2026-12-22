@@ -1386,6 +1386,15 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 		if stagedWriteErr != nil && streamFailoverErr == nil && streamNonFailoverErr == nil {
 			handleStagedWriteErr(stagedWriteErr)
 		}
+		// A finite stream may end without a text delta. The converter can already
+		// have staged message_stop, leaving the finalizer with nothing to emit.
+		if providerTerminalObserved && streamFailoverErr == nil && streamNonFailoverErr == nil &&
+			!clientDisconnected && !staged.committed && staged.pending != nil {
+			if err := staged.write(c, writeStreamHeaders, "", true); err != nil {
+				handleStagedWriteErr(err)
+			}
+			clientOutputStarted = staged.committed
+		}
 		if streamFailoverErr != nil {
 			if !staged.committed {
 				return nil, streamFailoverErr

@@ -431,6 +431,22 @@ describe('useAuthStore', () => {
       expect(JSON.parse(localStorage.getItem('auth_user')!)).toEqual(fakeAdminUser)
     })
 
+    it.each([401, 503])('旧 setToken 收到 %i 时保留其他标签页的新登录', async (status) => {
+      const store = useAuthStore()
+      const delayed = delayProfile()
+      const old = store.setToken('first')
+      const newSession = {
+        auth_token: 'another-session',
+        auth_user: JSON.stringify(fakeAdminUser),
+        refresh_token: 'another-refresh',
+        token_expires_at: '1900000000000'
+      }
+      for (const [key, value] of Object.entries(newSession)) localStorage.setItem(key, value)
+      delayed.reject({ status })
+      await expect(old).rejects.toMatchObject({ status })
+      for (const [key, value] of Object.entries(newSession)) expect(localStorage.getItem(key)).toBe(value)
+    })
+
     it.each(['AUTH_SESSION_CHANGED', 'TOKEN_EXPIRED'])('其他标签页切换了登录后保留新会话 %s', async (code) => {
       const store = useAuthStore()
       mockLogin.mockResolvedValue(fakeAuthResponse)
