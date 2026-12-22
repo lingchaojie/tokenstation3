@@ -727,8 +727,8 @@ func fromResponsesCallIDToAnthropic(id string) string {
 	return id
 }
 
-// responsesImageSource preserves remote images as references. The gateway
-// never downloads them. Document parts still use the data-only converter.
+// responsesImageSource passes a remote image reference through this converter
+// without downloading it. Document parts still use the data-only converter.
 func responsesImageSource(raw string) *AnthropicImageSource {
 	raw = strings.TrimSpace(raw)
 	if strings.HasPrefix(raw, "data:") {

@@ -479,6 +479,24 @@ func newConfiguredCodexModelDescriptor(modelID string) configuredCodexModelDescr
 		InputModalities:                   []string{"text"},
 	}
 
+	// Bedrock and Vertex use qualified IDs. Keep the requested slug and
+	// use the canonical 5.6 ID for Claude capabilities and reasoning defaults.
+	if id := claude.Claude56ModelID(modelID); id != "" {
+		modelID = id
+	}
+
+	// K3.1 Pro requires thinking; the generic "none" default is rejected upstream.
+	// Source: https://www.kimi.com/code/docs/kimi-code/models.html
+	if kimiK31APIModelID(modelID) != "" {
+		defaultReasoningLevel := "high"
+		descriptor.DefaultReasoningLevel = &defaultReasoningLevel
+		descriptor.SupportedReasoningLevels = []configuredCodexReasoningLevel{
+			{Effort: "low", Description: configuredCodexReasoningLevelDescription("low")},
+			{Effort: "high", Description: configuredCodexReasoningLevelDescription("high")},
+			{Effort: "max", Description: configuredCodexReasoningLevelDescription("max")},
+		}
+	}
+
 	if isDeepSeekCodexModel(modelID) {
 		defaultReasoningLevel := "high"
 		descriptor.DisplayName = deepSeekCodexDisplayName(modelID)
@@ -1147,7 +1165,7 @@ func groupCodexModelSupportsImageInput(
 	candidates := 0
 	for i := range accounts {
 		account := &accounts[i]
-		if account.Platform != platform || !account.IsModelSupported(upstreamModel) {
+		if !codexAccountServesPlatformModel(account, platform, modelID) || !account.IsModelSupported(upstreamModel) {
 			continue
 		}
 		candidates++
@@ -1280,6 +1298,11 @@ func accountCodexModelSupportsImageInput(account *Account, upstreamModel string)
 		return false
 	}
 	switch account.Platform {
+	case PlatformKiro:
+		// Mixed Anthropic groups may route this Claude ID through Kiro.
+		// A Claude-shaped name alone says nothing about that route's modalities.
+		metadata, ok := account.GetUpstreamModelMetadata(upstreamModel)
+		return ok && stringSliceContains(normalizeCodexInputModalities(metadata.InputModalities), "image")
 	case PlatformOpenAI, PlatformDeepseek, PlatformOpenCodeGo, PlatformAnthropic, PlatformMiniMax:
 		if accountDeclaresImageInputModel(account, upstreamModel) {
 			return true

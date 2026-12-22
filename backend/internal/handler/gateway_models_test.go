@@ -1576,3 +1576,61 @@ func TestGatewayModels_MiniMaxCustomListRetainsM4Selection(t *testing.T) {
 	got := filterModelsByCustomList(service.PlatformMiniMax, service.AvailableModelList{}, defaultModelIDsForPlatform(service.PlatformMiniMax), selected)
 	require.Equal(t, selected, got)
 }
+
+func TestGatewayModels_MiniMaxWithoutMappings(t *testing.T) {
+	const groupID int64 = 43
+	h := newGatewayModelsHandlerForTest(&gatewayModelsAccountRepoStub{
+		byGroup: map[int64][]service.Account{groupID: {{
+			ID: 1, Platform: service.PlatformMiniMax, Type: service.AccountTypeAPIKey,
+			Status: service.StatusActive, Schedulable: true, Credentials: map[string]any{},
+		}}},
+	})
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{
+		Group: &service.Group{ID: groupID, Platform: service.PlatformMiniMax},
+	})
+	h.Models(c)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got gatewayModelsResponseForTest
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Equal(t, []string{"MiniMax-M4", "MiniMax-M4-Highspeed", "MiniMax-M3", "MiniMax-M2.7", "MiniMax-M2.5"}, modelIDsForTest(got.Data))
+}
+
+func TestCodexClaudeImageInputRespectsMixedKiroScheduling(t *testing.T) {
+	const model = "claude-opus-5-5"
+	for _, tc := range []struct {
+		name           string
+		mixed          bool
+		kiroModalities []string
+		want           []string
+	}{
+		{"mixed text-only", true, []string{"text"}, []string{"text"}},
+		{"mixed unknown", true, nil, []string{"text"}},
+		{"mixed vision", true, []string{"text", "image"}, []string{"text", "image"}},
+		{"not mixed text-only", false, []string{"text"}, []string{"text", "image"}},
+		{"not mixed unknown", false, nil, []string{"text", "image"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			native := service.Account{ID: 1, Platform: service.PlatformAnthropic, Type: service.AccountTypeAPIKey, Status: service.StatusActive, Schedulable: true,
+				Credentials: map[string]any{"model_mapping": map[string]any{model: model}}}
+			kiro := service.Account{ID: 2, Platform: service.PlatformKiro, Type: service.AccountTypeOAuth, Status: service.StatusActive, Schedulable: true,
+				Extra:       map[string]any{"mixed_scheduling": tc.mixed},
+				Credentials: map[string]any{"model_mapping": map[string]any{model: "claude-opus-5.5"}}}
+			if tc.kiroModalities != nil {
+				kiro.SetUpstreamModelMetadataSnapshot(service.UpstreamModelMetadataSnapshot{Models: map[string]service.UpstreamModelMetadata{
+					"claude-opus-5.5": {ID: "claude-opus-5.5", InputModalities: tc.kiroModalities},
+				}})
+			}
+			const groupID int64 = 64
+			h := newGatewayModelsHandlerForTest(&gatewayModelsAccountRepoStub{byGroup: map[int64][]service.Account{groupID: {native, kiro}}})
+			body, err := h.gatewayService.BuildCodexModelsManifestForGroup(t.Context(), &service.Group{ID: groupID, Platform: service.PlatformAnthropic}, "", []string{model})
+			require.NoError(t, err)
+			var got codexModelsResponseForTest
+			require.NoError(t, json.Unmarshal(body, &got))
+			require.Len(t, got.Models, 1)
+			require.Equal(t, tc.want, got.Models[0].InputModalities)
+		})
+	}
+}

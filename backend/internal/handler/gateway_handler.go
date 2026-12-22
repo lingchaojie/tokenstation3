@@ -1348,6 +1348,11 @@ func (h *GatewayHandler) Models(c *gin.Context) {
 		return
 	}
 
+	if platform == service.PlatformMiniMax {
+		writeModelsList(c, platform, defaultModelIDsForPlatform(platform))
+		return
+	}
+
 	writeModelsListResponse(c, claude.DefaultModels)
 }
 

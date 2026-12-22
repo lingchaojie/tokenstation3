@@ -3875,3 +3875,35 @@ func TestGPT61SolAPIKeyCatalogContextWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexClaude56BedrockProfileReasoning(t *testing.T) {
+	for _, model := range []string{"claude-opus-5-6", "claude-sonnet-5-6"} {
+		for _, region := range []string{"global", "us"} {
+			profile := region + ".anthropic." + model
+			t.Run(profile, func(t *testing.T) {
+				const groupID int64 = 56
+				svc := &GatewayService{accountRepo: codexModelsVisibilityAccountRepo{byGroup: map[int64][]Account{
+					groupID: {{
+						ID: 1, Platform: PlatformAnthropic, Type: AccountTypeBedrock,
+						Credentials: map[string]any{"model_mapping": map[string]any{model: profile}},
+					}},
+				}}}
+				body, err := svc.BuildCodexModelsManifestForGroup(t.Context(), &Group{ID: groupID, Platform: PlatformAnthropic}, "", []string{model})
+				require.NoError(t, err)
+				var manifest struct {
+					Models []configuredCodexModelDescriptor `json:"models"`
+				}
+				require.NoError(t, json.Unmarshal(body, &manifest))
+				require.Len(t, manifest.Models, 1)
+				d := manifest.Models[0]
+				require.Equal(t, model, d.Slug)
+				require.NotNil(t, d.DefaultReasoningLevel)
+				require.Equal(t, "medium", *d.DefaultReasoningLevel)
+				require.Equal(t, []string{"low", "medium", "high", "xhigh", "max"}, effortsFromConfiguredCodexLevels(d.SupportedReasoningLevels))
+				require.Equal(t, int64(1_000_000), d.ContextWindow)
+				require.Equal(t, []string{"text", "image"}, d.InputModalities)
+				require.Equal(t, profile, newConfiguredCodexModelDescriptor(profile).Slug)
+			})
+		}
+	}
+}
