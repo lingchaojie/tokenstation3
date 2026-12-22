@@ -2743,8 +2743,8 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 			}
 		case "response.completed", "response.done":
 			response, _ := data["response"].(map[string]any)
-			switch response["status"] {
-			case "failed", "cancelled", "incomplete":
+			status, _ := response["status"].(string)
+			if openAIResponsesStatusIsExplicitlyIncomplete(status) {
 				return s.sendErrorAndEnd(c, "Responses test ended without a successful completion")
 			}
 			// Compatible endpoints sometimes send the full answer only at

@@ -753,6 +753,7 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 		if shouldFailover {
 			return nil, s.newOpenAIStreamFailoverErrorFromResponseWithModel(c, account, false, requestID, payload, message, upstreamModel, resp)
 		}
+		s.handleOpenAIStreamTerminalAccountSideEffects(c, account, payload, message, resp.Header, upstreamModel)
 		// 统一走语义状态推断 + body 归一化（与 /v1/responses 路径一致），
 		// 使按错误码配置的透传规则可命中。
 		if status, errType, errMsg, matched := applyOpenAIStreamFailedErrorPassthroughRule(
@@ -848,7 +849,8 @@ func openAIResponsesStatusIsExplicitlyIncomplete(status string) bool {
 // itself ended as failed, incomplete, or cancelled.
 func openAIResponsesTerminalFailureStatus(payload []byte, eventType string) (bool, string) {
 	eventStatus := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(eventType)), "response.")
-	if eventStatus == "incomplete" && gjson.GetBytes(payload, "response.status").String() == "incomplete" &&
+	if (eventStatus == "incomplete" || eventStatus == "done" || eventStatus == "completed") &&
+		gjson.GetBytes(payload, "response.status").String() == "incomplete" &&
 		gjson.GetBytes(payload, "response.incomplete_details.reason").String() == "max_output_tokens" &&
 		gjson.GetBytes(payload, "response.error").Type == gjson.Null && gjson.GetBytes(payload, "error").Type == gjson.Null {
 		return false, eventStatus

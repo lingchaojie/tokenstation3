@@ -233,6 +233,8 @@ func TestOpenAIStreamFailedTempUnschedRule_StreamReaders(t *testing.T) {
 			{"bare_bad_request", `data: {"type":"error","error":{"type":"invalid_request_error","code":"invalid_prompt","message":"Bad request data"}}` + "\n\n", true, false, 0},
 			{"nested_bad_request", `data: {"type":"response.completed","response":{"status":"failed","error":{"type":"invalid_request_error","code":"invalid_prompt","message":"Bad request data"}}}` + "\n\n", true, false, 0},
 			{"length", newCodexMaxOutputTokensIncompleteSSE("gpt-5.4", 32), false, true, 0},
+			{"length_done", strings.ReplaceAll(newCodexMaxOutputTokensIncompleteSSE("gpt-5.4", 32), "response.incomplete", "response.done"), false, true, 0},
+			{"length_completed", strings.ReplaceAll(newCodexMaxOutputTokensIncompleteSSE("gpt-5.4", 32), "response.incomplete", "response.completed"), false, true, 0},
 			{"length_before_text", `data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"output_tokens":16}}}` + "\n\n", false, true, 0},
 		} {
 			t.Run(name+"/"+tc.name, func(t *testing.T) {
@@ -246,7 +248,7 @@ func TestOpenAIStreamFailedTempUnschedRule_StreamReaders(t *testing.T) {
 				err := run(svc, c, resp, account)
 				if tc.success {
 					require.NoError(t, err)
-					require.Contains(t, rec.Body.String(), "response.incomplete")
+					require.Contains(t, rec.Body.String(), "max_output_tokens")
 					require.NotContains(t, rec.Body.String(), "response.failed")
 				} else {
 					require.Error(t, err)
@@ -289,4 +291,32 @@ func TestOpenAIStreamFailedTempUnschedRule_DeterministicClient400DoesNotDisableA
 	require.False(t, handled)
 	require.Zero(t, repo.tempCalls)
 	require.Empty(t, repo.modelScopes)
+}
+
+func TestOpenAIStreamFailedTempUnschedRule_BufferedReaders(t *testing.T) {
+	for _, mode := range []string{"managed", "passthrough", "messages", "chat"} {
+		t.Run(mode, func(t *testing.T) {
+			svc, repo := newStreamFailedTempUnschedService()
+			account := streamFailedTempUnschedAccount(PlatformOpenAI, streamFailedTempUnschedRule(http.StatusForbidden, "region not supported", TempUnschedScopeAccount))
+			body := sseTerminalBody("response.failed", `{"type":"response.failed","response":{"status":"failed","error":{"status_code":403,"type":"permission_error","message":"region not supported"}}}`)
+			c, _ := newNonStreamingFailoverContext(t)
+			resp := newNonStreamingSSEResponse()
+			resp.Body = io.NopCloser(strings.NewReader(string(body)))
+			var err error
+			switch mode {
+			case "managed":
+				_, err = svc.handleSSEToJSON(resp, c, account, body, "model", "model")
+			case "passthrough":
+				_, err = svc.handlePassthroughSSEToJSON(resp, c, account, body, "model", "model")
+			case "messages":
+				_, err = svc.handleAnthropicBufferedStreamingResponse(resp, c, account, "model", "model", "model", time.Now())
+			case "chat":
+				_, err = svc.handleChatBufferedStreamingResponse(resp, c, account, "model", "model", "model", time.Now())
+			}
+			require.Error(t, err)
+			var failure *UpstreamFailoverError
+			require.False(t, errors.As(err, &failure))
+			require.Equal(t, 1, repo.tempCalls)
+		})
+	}
 }

@@ -230,6 +230,9 @@ func TestAccountTestService_OpenAITextProbeRequiresVisibleOutput(t *testing.T) {
 		body      string
 		success   bool
 	}{
+		{"canceled with text", true, delta + `data: {"type":"response.done","response":{"status":"canceled"}}` + "\n\n", false},
+		{"in_progress with text", true, delta + `data: {"type":"response.done","response":{"status":"in_progress"}}` + "\n\n", false},
+		{"queued with text", true, delta + `data: {"type":"response.done","response":{"status":"queued"}}` + "\n\n", false},
 		{"empty completion", true, empty, false},
 		{"empty done", true, `data: {"type":"response.done"}` + "\n\n", false},
 		{"only whitespace", true, `data: {"type":"response.output_text.delta","delta":" "}` + "\n\n" + empty, false},

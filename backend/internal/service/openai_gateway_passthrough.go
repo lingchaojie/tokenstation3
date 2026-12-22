@@ -2349,14 +2349,17 @@ func (s *OpenAIGatewayService) nonStreamingTerminalFailureFailover(
 	if terminalType == "error" {
 		shouldFailover = openAIStreamErrorEventShouldFailover(payload, message)
 	}
-	if !shouldFailover {
-		return nil
-	}
 	var headers http.Header
 	upstreamRequestID := ""
 	if resp != nil {
 		headers = resp.Header
 		upstreamRequestID = strings.TrimSpace(resp.Header.Get("x-request-id"))
+	}
+	if !shouldFailover {
+		if hit, _, _ := detectOpenAICyberPolicy(payload); !hit {
+			s.handleOpenAIStreamTerminalAccountSideEffects(c, account, payload, message, headers, canonicalModel...)
+		}
+		return nil
 	}
 	return s.newOpenAIStreamFailoverErrorWithModel(c, account, passthrough, upstreamRequestID, payload, message, firstNonEmpty(canonicalModel...), headers)
 }
