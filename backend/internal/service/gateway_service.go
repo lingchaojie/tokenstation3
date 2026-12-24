@@ -1012,6 +1012,7 @@ type GatewayService struct {
 	claudeTokenProvider   *ClaudeTokenProvider
 	kiroTokenProvider     *KiroTokenProvider
 	kiroCooldownStore     KiroCooldownStore
+	kiroClassifierBackoff sync.Map          // account ID -> time.Time, classifier only
 	sessionLimitCache     SessionLimitCache // 会话数量限制缓存（仅 Anthropic OAuth/SetupToken）
 	rpmCache              RPMCache          // 账号级 RPM 计数缓存
 	userGroupRateResolver *userGroupRateResolver

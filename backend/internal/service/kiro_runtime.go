@@ -203,7 +203,7 @@ func (s *GatewayService) forwardKiroMessages(ctx context.Context, c *gin.Context
 	}
 
 	if parsed.Stream {
-		resp, _, err := s.openKiroAnthropicStreamResponse(ctx, c, account, parsed, body, mappedModel, originalModel, c.Request.Header, parsed.Group)
+		resp, _, err := s.openKiroStreamResponse(ctx, c, account, parsed, body, mappedModel, originalModel, c.Request.Header, parsed.Group, true)
 		if err != nil {
 			var failoverErr *UpstreamFailoverError
 			if errors.As(err, &failoverErr) {
@@ -420,6 +420,7 @@ func (s *GatewayService) forwardKiroMessages(ctx context.Context, c *gin.Context
 		finishRawCapture()
 		return nil, newInvalidProviderResponseFailover(resp, "failed to read KIRO provider event stream: "+sanitizeStreamError(readErr))
 	}
+	requestCtx.ReviewTools = s.kiroMessagesReviewer(ctx, account, parsed, resp)
 	parseResult, err := kiropkg.ParseNonStreamingEventStreamWithContext(bytes.NewReader(providerBody), originalModel, requestCtx)
 	finishRawCapture()
 	if err != nil {
@@ -455,6 +456,11 @@ func (s *GatewayService) forwardKiroMessages(ctx context.Context, c *gin.Context
 }
 
 func (s *GatewayService) openKiroAnthropicStreamResponse(ctx context.Context, c *gin.Context, account *Account, parsed *ParsedRequest, anthropicBody []byte, mappedModel, requestModel string, headers http.Header, group *Group) (*http.Response, int, error) {
+	// Responses and Chat Completions also use the Anthropic translator internally.
+	return s.openKiroStreamResponse(ctx, c, account, parsed, anthropicBody, mappedModel, requestModel, headers, group, false)
+}
+
+func (s *GatewayService) openKiroStreamResponse(ctx context.Context, c *gin.Context, account *Account, parsed *ParsedRequest, anthropicBody []byte, mappedModel, requestModel string, headers http.Header, group *Group, messages bool) (*http.Response, int, error) {
 	token, tokenType, err := s.GetAccessToken(ctx, account)
 	if err != nil {
 		return nil, 0, err
@@ -532,6 +538,9 @@ func (s *GatewayService) openKiroAnthropicStreamResponse(ctx context.Context, c 
 
 	pr, pw := io.Pipe()
 	translatorCtx, cancelTranslator := context.WithCancel(ctx)
+	if messages {
+		requestCtx.ReviewTools = s.kiroMessagesReviewer(translatorCtx, account, parsed, resp)
+	}
 	translatorDone := make(chan struct{})
 	wrappedHeaders := resp.Header.Clone()
 	wrappedHeaders.Set("Content-Type", "text/event-stream")
@@ -796,6 +805,11 @@ func (s *GatewayService) executeKiroUpstreamWithParsed(ctx context.Context, acco
 				return resp, requestCtx, nil
 			}
 
+			// Some transports omit Response.Request. Preserve the actual route after
+			// automatic endpoint failover for auxiliary calls.
+			if resp.Request == nil {
+				resp.Request = req
+			}
 			return resp, requestCtx, nil
 		}
 	}

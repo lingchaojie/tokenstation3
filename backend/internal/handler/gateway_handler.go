@@ -987,6 +987,10 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			queueRelease = wrapReleaseOnDone(c.Request.Context(), queueRelease)
 			// 注入回调到 ParsedRequest：使用外层 wrapper 以便提前清理 AfterFunc
 			attemptParsedReq.OnUpstreamAccepted = queueRelease
+			if fallbackUsed && account.Platform == service.PlatformKiro {
+				// KIRO 的端点与工具审核备选账号都必须使用本次选号的分组。
+				attemptParsedReq.GroupID, attemptParsedReq.Group = currentAPIKey.GroupID, currentAPIKey.Group
+			}
 			// ===== 用户消息串行队列 END =====
 
 			// 渠道模型映射只作用于本次账号尝试，避免 failover 后污染原始 ParsedRequest。

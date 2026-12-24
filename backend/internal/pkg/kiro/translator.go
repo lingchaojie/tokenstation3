@@ -161,6 +161,7 @@ type ParseResult struct {
 }
 
 type KiroRequestContext struct {
+	ReviewTools              ToolReviewer `json:"-"`
 	ToolNameMap              map[string]string
 	ThinkingEnabled          bool
 	CacheEmulationUsage      *Usage
@@ -620,18 +621,19 @@ func EstimateClaudeInputTokens(ctx context.Context, claudeBody []byte, modelID, 
 // ReadEventStreamMetadata retains provider usage and the stop reason for
 // capture, even when the response is unusable as a client completion.
 func ReadEventStreamMetadata(body io.Reader) (Usage, string, error) {
-	_, _, usage, stopReason, _, err := parseEventStream(body)
+	_, _, usage, stopReason, _, err := parseEventStream(body, nil)
 	return resolveKiroUsage(usage, 0), stopReason, err
 }
 
 func ParseNonStreamingEventStreamWithContext(body io.Reader, model string, requestCtx KiroRequestContext) (*ParseResult, error) {
-	content, toolUses, usage, stopReason, providerTerminalObserved, err := parseEventStream(body)
+	review := newToolReview(requestCtx.ReviewTools)
+	content, toolUses, usage, stopReason, providerTerminalObserved, err := parseEventStream(body, review)
 	if err != nil {
 		return nil, err
 	}
 	usage = resolveKiroUsage(usage, requestCtx.EstimatedInputTokens)
 	usage = mergeKiroCacheEmulationUsage(usage, requestCtx.CacheEmulationUsage)
-	responseBody, stopReason, err := buildClaudeResponse(content, toolUses, model, usage, stopReason, requestCtx)
+	responseBody, stopReason, err := buildClaudeResponse(content, toolUses, model, &usage, stopReason, requestCtx, review)
 	if err != nil {
 		if errors.Is(err, ErrEmptyProviderReply) {
 			return nil, &EmptyProviderReplyError{ProviderTerminalObserved: providerTerminalObserved}
@@ -648,6 +650,7 @@ func ParseNonStreamingEventStreamWithContext(body io.Reader, model string, reque
 
 func StreamEventStreamAsAnthropicWithContext(ctx context.Context, body io.Reader, w io.Writer, model string, inputTokens int, requestCtx KiroRequestContext) (*StreamResult, error) {
 	reader := bufio.NewReader(body)
+	review := newToolReview(requestCtx.ReviewTools)
 	start := time.Now()
 	var firstDelta *time.Duration
 	usage := Usage{InputTokens: inputTokens}
@@ -880,6 +883,9 @@ func StreamEventStreamAsAnthropicWithContext(ctx context.Context, body io.Reader
 			return fmt.Errorf("KIRO tool use %q was incomplete or exceeded the bounded input limit", toolUseID)
 		}
 
+		if review != nil && !gjson.Valid(buf.String()) {
+			review.incomplete = true
+		}
 		structuredOutput := isStructuredOutputToolName(name, requestCtx)
 		responseName := normalizeResponseToolName(restoreResponseToolName(name, requestCtx))
 		inputJSON, _, ok := normalizeStreamingToolInput(responseName, buf.String())
@@ -950,6 +956,7 @@ func StreamEventStreamAsAnthropicWithContext(ctx context.Context, body io.Reader
 		if err := writeEvent("content_block_stop", map[string]any{"type": "content_block_stop", "index": blockIndex}); err != nil {
 			return err
 		}
+		review.add(toolUseID, responseName, inputJSON)
 		recordToolSource(toolUseID, digest, toolUseSourceStreaming)
 		toolBlockEmitted = true
 		if err := observeOutputForEstimate(inputJSON); err != nil {
@@ -961,6 +968,10 @@ func StreamEventStreamAsAnthropicWithContext(ctx context.Context, body io.Reader
 		return nil
 	}
 	closeOpenStreamingTool := func() error {
+		if review != nil && currentStreamingToolID != "" {
+			// Preserve the translator's implicit close, but never authorize it.
+			review.incomplete = true
+		}
 		return closeStreamingTool(currentStreamingToolID)
 	}
 	bufferStreamingToolInput := func(toolUseID, name, fragment string, snapshot bool) error {
@@ -1150,6 +1161,7 @@ func StreamEventStreamAsAnthropicWithContext(ctx context.Context, body io.Reader
 		return writeTextDelta(text, true)
 	}
 	emitToolUse := func(tool KiroToolUse) error {
+		review.checkOriginalInput(tool)
 		structuredOutput := isStructuredOutputToolName(tool.Name, requestCtx)
 		tool.Name = normalizeResponseToolName(restoreResponseToolName(tool.Name, requestCtx))
 		if !isEmittableToolUse(tool) {
@@ -1227,6 +1239,7 @@ func StreamEventStreamAsAnthropicWithContext(ctx context.Context, body io.Reader
 		if err := writeEvent("content_block_stop", map[string]any{"type": "content_block_stop", "index": contentBlockIndex}); err != nil {
 			return err
 		}
+		review.add(tool.ToolUseID, tool.Name, inputJSON)
 		recordToolSource(tool.ToolUseID, digest, toolUseSourceAggregate)
 		toolBlockEmitted = true
 		return nil
@@ -1574,7 +1587,11 @@ func StreamEventStreamAsAnthropicWithContext(ctx context.Context, body io.Reader
 		}
 		if terminalEvent {
 			providerTerminalObserved = true
-			switch reason := kiroEventStopReason(msg.EventType, event); reason {
+			reason := kiroEventStopReason(msg.EventType, event)
+			if review != nil {
+				review.cleanTerminal = !outputLimitObserved && cleanNativeReviewStop(msg)
+			}
+			switch reason {
 			case "refusal":
 				stopReason = reason
 				stopSequenceMatched = ""
@@ -1656,6 +1673,11 @@ func StreamEventStreamAsAnthropicWithContext(ctx context.Context, body io.Reader
 	if requestCtx.CacheEmulationUsage != nil {
 		usage = mergeKiroCacheEmulationUsage(usage, requestCtx.CacheEmulationUsage)
 	}
+	delta := map[string]any{
+		"stop_reason":   stopReason,
+		"stop_sequence": nullableStopSequence(stopSequenceMatched),
+	}
+	review.finish(delta, &usage, stopReason)
 	finalUsageMap := map[string]any{
 		"input_tokens":                usage.InputTokens,
 		"output_tokens":               usage.OutputTokens,
@@ -1668,11 +1690,8 @@ func StreamEventStreamAsAnthropicWithContext(ctx context.Context, body io.Reader
 	}
 	addKiroCacheUsageFields(finalUsageMap, usage)
 	if err := writeEvent("message_delta", map[string]any{
-		"type": "message_delta",
-		"delta": map[string]any{
-			"stop_reason":   stopReason,
-			"stop_sequence": nullableStopSequence(stopSequenceMatched),
-		},
+		"type":  "message_delta",
+		"delta": delta,
 		"usage": finalUsageMap,
 	}); err != nil {
 		return nil, err
@@ -3227,7 +3246,7 @@ func blockToMap(block gjson.Result) map[string]any {
 	return result
 }
 
-func parseEventStream(body io.Reader) (string, []KiroToolUse, Usage, string, bool, error) {
+func parseEventStream(body io.Reader, review *toolReview) (string, []KiroToolUse, Usage, string, bool, error) {
 	reader := bufio.NewReader(body)
 	var content strings.Builder
 	var toolUses []KiroToolUse
@@ -3265,6 +3284,11 @@ func parseEventStream(body io.Reader) (string, []KiroToolUse, Usage, string, boo
 		return nil
 	}
 	appendToolUse := func(tool KiroToolUse, source toolUseSource) error {
+		if review != nil && source == toolUseSourceStreaming && tool.TruncatedRaw == "" {
+			// Empty input repaired to {} is different from an explicit empty object.
+			review.incomplete = true
+		}
+		review.checkOriginalInput(tool)
 		if !isEmittableToolUse(tool) {
 			return fmt.Errorf("KIRO tool use %q was incomplete or missing required fields", tool.ToolUseID)
 		}
@@ -3393,6 +3417,9 @@ func parseEventStream(body io.Reader) (string, []KiroToolUse, Usage, string, boo
 		}
 		if terminalEvent {
 			providerTerminalObserved = true
+			if review != nil {
+				review.cleanTerminal = !outputLimitObserved && cleanNativeReviewStop(msg)
+			}
 		}
 	}
 	if !providerPayloadObserved && !outputLimitObserved {
@@ -3938,7 +3965,8 @@ func validateKiroTokenCounters(values map[string]any) error {
 	return nil
 }
 
-func buildClaudeResponse(content string, toolUses []KiroToolUse, model string, usage Usage, stopReason string, requestCtx KiroRequestContext) ([]byte, string, error) {
+func buildClaudeResponse(content string, toolUses []KiroToolUse, model string, mainUsage *Usage, stopReason string, requestCtx KiroRequestContext, review *toolReview) ([]byte, string, error) {
+	usage := *mainUsage
 	msgID := newClaudeMessageID()
 	var blocks []map[string]any
 	blocks = append(blocks, extractThinkingBlocksWithSignature(content, model, msgID)...)
@@ -3979,10 +4007,12 @@ func buildClaudeResponse(content string, toolUses []KiroToolUse, model string, u
 			continue
 		}
 		usableTools++
+		name := restoreResponseToolName(tool.Name, requestCtx)
+		review.addObject(tool.ToolUseID, name, tool.Input)
 		blocks = append(blocks, map[string]any{
 			"type":  "tool_use",
 			"id":    tool.ToolUseID,
-			"name":  restoreResponseToolName(tool.Name, requestCtx),
+			"name":  name,
 			"input": tool.Input,
 		})
 	}
@@ -4021,6 +4051,7 @@ func buildClaudeResponse(content string, toolUses []KiroToolUse, model string, u
 		"usage":       buildKiroClaudeUsageMap(usage),
 	}
 	response["stop_sequence"] = nullableStopSequence(stopSequence)
+	review.finish(response, mainUsage, stopReason)
 	result, err := json.Marshal(response)
 	return result, stopReason, err
 }
